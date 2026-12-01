@@ -356,3 +356,98 @@ export class UpdateDisposalDto {
 
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
 }
+
+// ---------------------------------------------------------------- recurring maintenance plans
+const PLAN_UNIT_VALUES = ['day', 'week', 'month', 'year'];
+
+export class PlanAssetInputDto {
+  @IsMongoId({ message: 'Pick a valid asset' })
+  asset: string;
+
+  // First due date for this asset; defaults to the plan's first due date.
+  @IsOptional()
+  @IsDateString({}, { message: 'Next due date is not a valid date' })
+  nextDue?: string;
+}
+
+export class CreatePlanDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Give the schedule a name' })
+  @MaxLength(120)
+  title: string;
+
+  @IsOptional()
+  @IsIn(MAINTENANCE_TYPES as unknown as string[], { message: 'Pick a maintenance type' })
+  maintenanceType?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000) instructions?: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Repeat every must be a whole number' })
+  @Min(1, { message: 'Repeat at least every 1' })
+  @Max(365)
+  every: number;
+
+  @IsIn(PLAN_UNIT_VALUES, { message: 'Pick days, weeks, months or years' })
+  unit: string;
+
+  @IsOptional()
+  @IsIn(['completion', 'schedule'])
+  anchor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  reminderDays?: number;
+
+  @IsDateString({}, { message: 'First due date is required' })
+  firstDue: string;
+
+  @IsOptional() @IsString() @MaxLength(120) serviceProvider?: string;
+  @IsOptional() @IsString() @MaxLength(80) technician?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0, { message: "Estimated cost can't be negative" })
+  estimatedCost?: number;
+
+  @IsArray()
+  @ArrayMaxSize(500, { message: 'A schedule can cover at most 500 assets' })
+  @ValidateNested({ each: true })
+  @Type(() => PlanAssetInputDto)
+  assets: PlanAssetInputDto[];
+
+  @IsOptional()
+  @IsIn(['active', 'paused'])
+  status?: string;
+}
+
+export class UpdatePlanDto extends PartialType(CreatePlanDto) {}
+
+export class CompletePlanDto extends Idempotent {
+  @IsOptional()
+  @IsDateString({}, { message: 'Done date is not a valid date' })
+  doneDate?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0, { message: "Cost can't be negative" })
+  cost?: number;
+
+  @IsOptional() @IsString() @MaxLength(80) technician?: string;
+  @IsOptional() @IsString() @MaxLength(120) serviceProvider?: string;
+  @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
+}
+
+export class SkipPlanDto {
+  @IsOptional() @IsString() @MaxLength(300) reason?: string;
+}
+
+export class ReschedulePlanDto {
+  @IsDateString({}, { message: 'Pick the new due date' })
+  nextDue: string;
+}

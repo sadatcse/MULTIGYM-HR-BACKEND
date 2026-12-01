@@ -22,7 +22,13 @@ import {
   UpdateLocationDto,
   UpdateMaintenanceDto,
   UpdatePlaceDto,
+  CompletePlanDto,
+  CreatePlanDto,
+  ReschedulePlanDto,
+  SkipPlanDto,
+  UpdatePlanDto,
 } from './dto/gym-asset.dto';
+import { GymAssetPlanService } from './gym-asset-plan.service';
 
 // Permission keys match the Gym Assets entries in the frontend MenuItems.jsx.
 // Locations and their places share the "gym-asset-locations" page.
@@ -33,6 +39,8 @@ const MAINTENANCE = 'gym-asset-maintenance';
 const SCHEDULE = 'gym-asset-maintenance-schedule';
 const DISPOSALS = 'gym-asset-disposals';
 const LOCATIONS = 'gym-asset-locations';
+const BARCODES = 'gym-asset-barcodes';
+const RECURRING = 'gym-asset-recurring-maintenance';
 
 @Controller('gym-asset')
 @UseGuards(JwtAuthGuard)
@@ -43,6 +51,7 @@ export class GymAssetController {
     private readonly ops: GymAssetOpsService,
     private readonly reports: GymAssetReportService,
     private readonly access: HrAccessService,
+    private readonly plans: GymAssetPlanService,
   ) {}
 
   private actor(req: any) {
@@ -140,7 +149,7 @@ export class GymAssetController {
   // ---------------------------------------------------------------- assets
   @Get('assets')
   @UseGuards(PermissionsGuard)
-  @RequirePermission(REGISTER, 'view')
+  @RequirePermission([REGISTER, BARCODES], 'view')
   async list(@Query() q: Record<string, any>) {
     return { success: true, ...(await this.assets.list(q)) };
   }
@@ -157,6 +166,14 @@ export class GymAssetController {
   @RequirePermission([REGISTER, TRANSFERS, MAINTENANCE, DISPOSALS], 'view')
   async options(@Query() q: Record<string, any>) {
     return { success: true, data: await this.assets.options(q) };
+  }
+
+  // Before assets/:id so "lookup" isn't read as an id.
+  @Get('assets/lookup')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission([REGISTER, DETAILS, BARCODES], 'view')
+  async lookup(@Query('code') code: string) {
+    return { success: true, data: await this.assets.lookup(code) };
   }
 
   @Get('assets/:id')
@@ -214,6 +231,63 @@ export class GymAssetController {
   @RequirePermission(TRANSFERS, 'add')
   async createTransfer(@Body() dto: CreateTransferDto, @Req() req: any) {
     return { success: true, message: 'Asset transferred', data: await this.ops.createTransfer(dto, await this.actor(req)) };
+  }
+
+  // ---------------------------------------------------------------- recurring maintenance
+  @Get('maintenance-plans')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission([RECURRING, DETAILS], 'view')
+  async listPlans(@Query() q: Record<string, any>) {
+    return { success: true, data: await this.plans.list(q) };
+  }
+
+  @Get('maintenance-plans/due')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(RECURRING, 'view')
+  async plansDue(@Query() q: Record<string, any>) {
+    return { success: true, ...(await this.plans.due(q)) };
+  }
+
+  @Post('maintenance-plans')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(RECURRING, 'add')
+  async createPlan(@Body() dto: CreatePlanDto, @Req() req: any) {
+    return { success: true, message: 'Recurring maintenance scheduled', data: await this.plans.create(dto, await this.actor(req)) };
+  }
+
+  @Patch('maintenance-plans/:id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(RECURRING, 'edit')
+  async updatePlan(@Param('id') id: string, @Body() dto: UpdatePlanDto, @Req() req: any) {
+    return { success: true, message: 'Schedule updated', data: await this.plans.update(id, dto, await this.actor(req)) };
+  }
+
+  @Delete('maintenance-plans/:id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(RECURRING, 'delete')
+  async deletePlan(@Param('id') id: string) {
+    return { success: true, message: 'Schedule deleted', data: await this.plans.remove(id) };
+  }
+
+  @Post('maintenance-plans/:id/assets/:assetId/done')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission([RECURRING, MAINTENANCE, SCHEDULE], 'add')
+  async completePlan(@Param('id') id: string, @Param('assetId') assetId: string, @Body() dto: CompletePlanDto, @Req() req: any) {
+    return { success: true, message: 'Maintenance done', data: await this.plans.complete(id, assetId, dto, await this.actor(req)) };
+  }
+
+  @Post('maintenance-plans/:id/assets/:assetId/skip')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(RECURRING, 'edit')
+  async skipPlan(@Param('id') id: string, @Param('assetId') assetId: string, @Body() dto: SkipPlanDto, @Req() req: any) {
+    return { success: true, message: 'Skipped to the next date', data: await this.plans.skip(id, assetId, dto, await this.actor(req)) };
+  }
+
+  @Patch('maintenance-plans/:id/assets/:assetId')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission([RECURRING, SCHEDULE, MAINTENANCE], 'edit')
+  async reschedulePlan(@Param('id') id: string, @Param('assetId') assetId: string, @Body() dto: ReschedulePlanDto, @Req() req: any) {
+    return { success: true, message: 'Due date changed', data: await this.plans.reschedule(id, assetId, dto, await this.actor(req)) };
   }
 
   // ---------------------------------------------------------------- maintenance

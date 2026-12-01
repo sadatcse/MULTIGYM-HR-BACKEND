@@ -21,6 +21,12 @@ export class Asset {
   @Prop({ default: true })
   returnable: boolean;
 
+  // Valuable items (laptop, phone, keys...): every issue raises an Asset
+  // Receive Letter the employee must sign, and every return a Return Letter,
+  // so there is signed proof of who received the item.
+  @Prop({ default: false })
+  requiresLetter: boolean;
+
   @Prop({ trim: true })
   size?: string;
 

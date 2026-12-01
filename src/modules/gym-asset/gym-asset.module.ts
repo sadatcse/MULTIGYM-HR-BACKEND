@@ -16,7 +16,9 @@ import {
   GymAssetTransfer,
   GymAssetTransferSchema,
 } from './schemas/gym-asset-records.schema';
+import { GymAssetMaintenancePlan, GymAssetMaintenancePlanSchema } from './schemas/gym-asset-plan.schema';
 import { GymAssetCoreService } from './gym-asset-core.service';
+import { GymAssetPlanService } from './gym-asset-plan.service';
 import { GymAssetSetupService } from './gym-asset-setup.service';
 import { GymAssetService } from './gym-asset.service';
 import { GymAssetOpsService } from './gym-asset-ops.service';
@@ -39,9 +41,10 @@ import { GymAssetController } from './gym-asset.controller';
       { name: GymAssetHistory.name, schema: GymAssetHistorySchema },
       { name: GymAssetCounter.name, schema: GymAssetCounterSchema },
       { name: GymAssetLocation.name, schema: GymAssetLocationSchema },
+      { name: GymAssetMaintenancePlan.name, schema: GymAssetMaintenancePlanSchema },
     ]),
   ],
   controllers: [GymAssetController],
-  providers: [GymAssetCoreService, GymAssetSetupService, GymAssetService, GymAssetOpsService, GymAssetReportService],
+  providers: [GymAssetCoreService, GymAssetSetupService, GymAssetService, GymAssetOpsService, GymAssetReportService, GymAssetPlanService],
 })
 export class GymAssetModule {}

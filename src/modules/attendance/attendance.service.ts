@@ -121,16 +121,17 @@ export class AttendanceService {
 
     const ids = [...new Set(punches.map((p) => String(p.deviceUserId).trim()).filter(Boolean))];
     const emps = await this.employeeModel
-      .find({ $or: [{ deviceUserId: { $in: ids } }, { employeeId: { $in: ids } }] })
-      .select('deviceUserId employeeId branches')
+      .find({ $or: [{ deviceUserId: { $in: ids } }, { deviceUserIds: { $in: ids } }, { employeeId: { $in: ids } }] })
+      .select('deviceUserId deviceUserIds employeeId branches')
       .lean();
     const byDeviceId = new Map<string, any>();
     for (const e of emps) {
       if (e.employeeId) byDeviceId.set(String(e.employeeId), e);
     }
     // Explicit device enrolment IDs win over an employeeId coincidence.
-    for (const e of emps) {
+    for (const e of emps as any[]) {
       if (e.deviceUserId) byDeviceId.set(String(e.deviceUserId), e);
+      for (const d of e.deviceUserIds || []) if (d) byDeviceId.set(String(d), e);
     }
 
     const docs: any[] = [];
@@ -184,13 +185,18 @@ export class AttendanceService {
   async relinkUnmatched() {
     const ids = await this.punchModel.distinct('deviceUserId', { employee: null });
     if (!ids.length) return { relinked: 0 };
-    const emps = await this.employeeModel.find({ $or: [{ deviceUserId: { $in: ids } }, { employeeId: { $in: ids } }] }).select('deviceUserId employeeId').lean();
+    const emps = await this.employeeModel
+      .find({ $or: [{ deviceUserId: { $in: ids } }, { deviceUserIds: { $in: ids } }, { employeeId: { $in: ids } }] })
+      .select('deviceUserId deviceUserIds employeeId')
+      .lean();
     let relinked = 0;
-    for (const e of emps) {
-      const uid = e.deviceUserId || e.employeeId;
-      const pending = await this.punchModel.find({ employee: null, deviceUserId: uid }).select('date').lean();
+    for (const e of emps as any[]) {
+      // Every device ID of the employee (else their employee ID).
+      const uids = [...new Set([e.deviceUserId, ...(e.deviceUserIds || [])].filter(Boolean))];
+      if (!uids.length && e.employeeId) uids.push(e.employeeId);
+      const pending = await this.punchModel.find({ employee: null, deviceUserId: { $in: uids } }).select('date').lean();
       if (!pending.length) continue;
-      await this.punchModel.updateMany({ employee: null, deviceUserId: uid }, { $set: { employee: e._id } });
+      await this.punchModel.updateMany({ employee: null, deviceUserId: { $in: uids } }, { $set: { employee: e._id } });
       relinked += pending.length;
       for (const date of new Set(pending.map((p) => p.date))) await this.processDay(String(e._id), date);
     }

@@ -3,9 +3,14 @@ import { HR_LETTER_TYPES, HrLetterType } from '../schemas/hr-letter-template.sch
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+export type SignatoryPosition = 'auto' | 'left' | 'center' | 'right';
+
 export class LetterSignatoriesDto {
   issuedBy?: { name?: string; designation?: string; title?: string };
   approvedBy?: { name?: string; designation?: string; company?: string; onBehalfOf?: string };
+  // Any number of signers, printed in this order. When present it replaces
+  // issuedBy / approvedBy.
+  people?: Array<{ name?: string; lines?: Array<{ text?: string; bold?: boolean }>; position?: SignatoryPosition }>;
   copyTo?: string[];
 }
 

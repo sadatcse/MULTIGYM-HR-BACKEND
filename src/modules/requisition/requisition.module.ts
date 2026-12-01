@@ -67,6 +67,12 @@ export class RequisitionController {
     return { success: true, data: await this.service.removeQuotation(id, qid, await this.actor(req)) };
   }
 
+  // Upload / remove purchase-invoice or received-invoice files.
+  @Post(':id/files')
+  async files(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return { success: true, data: await this.service.updateFiles(id, body, await this.actor(req)), message: 'Files updated' };
+  }
+
   @Post(':id/action')
   async act(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return { success: true, data: await this.service.act(id, body, await this.actor(req)), message: 'Requisition updated' };

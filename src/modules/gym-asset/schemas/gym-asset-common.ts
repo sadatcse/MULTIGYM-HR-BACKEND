@@ -17,6 +17,8 @@ export const HISTORY_EVENTS = [
   'maintenance_started',
   'maintenance_completed',
   'maintenance_cancelled',
+  'maintenance_scheduled',
+  'maintenance_skipped',
   'condition_changed',
   'disposed',
   'deleted',

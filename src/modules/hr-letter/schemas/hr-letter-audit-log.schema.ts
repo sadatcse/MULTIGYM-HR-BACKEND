@@ -34,6 +34,8 @@ export class HrLetterAuditLog {
       'cancelled',
       'template_updated',
       'template_reset',
+      'signed_uploaded',
+      'signed_removed',
     ],
     index: true,
   })

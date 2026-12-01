@@ -1,9 +1,10 @@
-import { Body, Controller, ForbiddenException, Get, HttpStatus, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpStatus, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { HrAccessService } from '../hr-config/hr-access.service';
 import { AssetAssignmentService } from './asset-assignment.service';
 import { IssueAssetDto } from './dto/issue-asset.dto';
 import { BulkIssueAssetDto } from './dto/bulk-issue-asset.dto';
 import { ReturnAssetDto } from './dto/return-asset.dto';
+import { SignedCopyDto } from '../hr-letter/dto/letter-action.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
@@ -78,24 +79,52 @@ export class AssetAssignmentController {
   @Post('issue')
   @UseGuards(PermissionsGuard)
   @RequirePermission('assets', 'edit')
-  async issue(@Body() dto: IssueAssetDto) {
-    const data = await this.assignmentService.issue(dto);
+  async issue(@Body() dto: IssueAssetDto, @Req() req: any) {
+    const data = await this.assignmentService.issue(dto, await this.access.getActor(req.user));
     return { statusCode: HttpStatus.CREATED, message: 'Asset issued successfully', data };
   }
 
   @Post('bulk-issue')
   @UseGuards(PermissionsGuard)
   @RequirePermission('assets', 'edit')
-  async bulkIssue(@Body() dto: BulkIssueAssetDto) {
-    const data = await this.assignmentService.bulkIssue(dto);
+  async bulkIssue(@Body() dto: BulkIssueAssetDto, @Req() req: any) {
+    const data = await this.assignmentService.bulkIssue(dto, await this.access.getActor(req.user));
     return { statusCode: HttpStatus.CREATED, message: 'Bulk asset assignments completed successfully', data };
   }
 
   @Put('return/:id')
   @UseGuards(PermissionsGuard)
   @RequirePermission('assets', 'edit')
-  async returnAsset(@Param('id') id: string, @Body() dto: ReturnAssetDto) {
-    const data = await this.assignmentService.returnAsset(id, dto);
+  async returnAsset(@Param('id') id: string, @Body() dto: ReturnAssetDto, @Req() req: any) {
+    const data = await this.assignmentService.returnAsset(id, dto, await this.access.getActor(req.user));
     return { statusCode: HttpStatus.OK, message: 'Asset returned successfully', data };
+  }
+
+  // ----- Asset letters -------------------------------------------------------
+
+  // Generates a missing Asset Receive / Return letter for a record.
+  @Post(':id/letters/:kind')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('assets', 'edit')
+  async generateLetter(@Param('id') id: string, @Param('kind') kind: string, @Req() req: any) {
+    const data = await this.assignmentService.generateLetter(id, kind, await this.access.getActor(req.user));
+    return { statusCode: HttpStatus.CREATED, message: 'Letter issued', data };
+  }
+
+  // Signed scan of a letter (uploaded first via /upload/document?folder=hr-letters).
+  @Put(':id/letters/:letterId/signed-copy')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('assets', 'edit')
+  async attachSignedCopy(@Param('id') id: string, @Param('letterId') letterId: string, @Body() dto: SignedCopyDto, @Req() req: any) {
+    const data = await this.assignmentService.setLetterSignedCopy(id, letterId, dto, await this.access.getActor(req.user));
+    return { statusCode: HttpStatus.OK, message: 'Signed copy saved', data };
+  }
+
+  @Delete(':id/letters/:letterId/signed-copy')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('assets', 'edit')
+  async removeSignedCopy(@Param('id') id: string, @Param('letterId') letterId: string, @Req() req: any) {
+    const data = await this.assignmentService.setLetterSignedCopy(id, letterId, null, await this.access.getActor(req.user));
+    return { statusCode: HttpStatus.OK, message: 'Signed copy removed', data };
   }
 }

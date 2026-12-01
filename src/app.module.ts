@@ -53,6 +53,7 @@ import { HrLetterModule } from './modules/hr-letter/hr-letter.module';
 // devices, duty roster, leave workflow, payroll, requisitions, discipline
 // and the combined HR dashboard.
 import { HrConfigModule } from './modules/hr-config/hr-config.module';
+import { PushModule } from './modules/push/push.module';
 import { EmployeeHistoryModule } from './modules/employee-history/employee-history.module';
 import { RosterModule } from './modules/roster/roster.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
@@ -121,6 +122,7 @@ import { HrDashboardModule } from './modules/hr-dashboard/hr-dashboard.module';
     CronModule,
     HrLetterModule,
     HrConfigModule,
+    PushModule,
     EmployeeHistoryModule,
     RosterModule,
     AttendanceModule,

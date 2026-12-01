@@ -17,7 +17,19 @@ export const HR_LETTER_TYPES = [
   'resignation_acceptance',
   'experience_certificate',
   'relieving',
+  // Raised automatically by the asset module when equipment, uniform or keys
+  // are handed to an employee and when they are handed back.
+  'asset_receive',
+  'asset_return',
+  // Employee Management → Employee Documents.
+  'employee_info',
+  'handover',
+  'no_dues',
 ] as const;
+
+// Printed in the certificate layout (framed, centred title) instead of the
+// letter layout, unless a template says otherwise.
+export const CERTIFICATE_TYPES = new Set<string>(['experience_certificate', 'no_dues']);
 
 export type HrLetterType = (typeof HR_LETTER_TYPES)[number];
 
@@ -66,6 +78,12 @@ export class HrLetterTemplate {
     titleBangla: string;
     titleEnglish?: string;
     introText?: string;
+    // Key of an info field whose typed text is printed inside this section
+    // (e.g. the complaint details under "অভিযোগের বিবরণ") instead of in the
+    // information table.
+    detailsKey?: string;
+    // Printed only when HR ticks it while creating the letter.
+    optional?: boolean;
     clauses?: string[];
   }>;
 
@@ -112,8 +130,22 @@ export class HrLetterTemplate {
   @Prop({ default: true })
   hasEmployeeAcknowledgment: boolean;
 
+  // 'letter' | 'certificate'; empty = by letter type (CERTIFICATE_TYPES).
+  @Prop({ trim: true, default: '' })
+  documentKind: string;
+
+  // Wording of the employee's signed acknowledgement; blank = the generic
+  // "I have read and accept the terms" text.
+  @Prop({ trim: true, default: '' })
+  acknowledgementText?: string;
+
   @Prop({ default: true })
   isDefault: boolean;
+
+  // Set once the optional extra sections (extra-sections.data.ts) have been
+  // added, so sections HR deletes are not added back on the next start.
+  @Prop({ default: false })
+  extraSectionsAdded: boolean;
 
   @Prop({ enum: ['active', 'inactive'], default: 'active' })
   status: string;

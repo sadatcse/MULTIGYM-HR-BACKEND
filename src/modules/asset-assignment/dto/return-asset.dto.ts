@@ -1,4 +1,4 @@
-import { IsDateString, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsDateString, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class ReturnAssetDto {
   @IsDateString()
@@ -23,4 +23,9 @@ export class ReturnAssetDto {
 
   @IsOptional()
   returnQuantity?: number;
+
+  // Issue the official letter the employee signs (on by default).
+  @IsOptional()
+  @IsBoolean()
+  issueLetter?: boolean;
 }

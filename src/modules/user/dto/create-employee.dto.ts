@@ -203,9 +203,15 @@ export class CreateEmployeeDto {
   @Min(0)
   grossSalary?: number;
 
+  // One ID, or several separated by commas ("105, 2105").
   @IsOptional()
   @IsString()
   deviceUserId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  deviceUserIds?: string[];
 
   @IsOptional()
   @IsArray()

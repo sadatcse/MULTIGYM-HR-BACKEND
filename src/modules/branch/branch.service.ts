@@ -108,6 +108,8 @@ export class BranchService extends BaseCrudService<BranchDocument> {
     if (updateDto.address) branch.address = updateDto.address;
     if (updateDto.phone) branch.phone = updateDto.phone;
     if (updateDto.website !== undefined) branch.website = updateDto.website;
+    if (updateDto.logo !== undefined) branch.logo = updateDto.logo;
+    if (updateDto.email !== undefined) branch.email = updateDto.email;
     if (updateDto.openingTime) branch.openingTime = updateDto.openingTime;
     if (updateDto.closingTime) branch.closingTime = updateDto.closingTime;
 

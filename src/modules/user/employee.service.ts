@@ -198,6 +198,7 @@ export class EmployeeService {
       createDto.employeeId = `EMP-${(count + 1).toString().padStart(4, '0')}`;
     }
 
+    await this.normalizeDeviceIds(createDto as any);
     const { skipHistory, ...payload } = createDto as any;
     const newEmp = await this.employeeModel.create(payload);
     if (!skipHistory) {
@@ -215,6 +216,30 @@ export class EmployeeService {
     const response: any = newEmp.toObject();
     delete response.password;
     return response;
+  }
+
+  /**
+   * An employee can have several device user IDs / PINs (one per attendance
+   * device). Accepts them as deviceUserIds and/or a comma-separated
+   * deviceUserId; stores the full list in deviceUserIds and the first in
+   * deviceUserId. An ID already used by another employee is refused.
+   */
+  private async normalizeDeviceIds(dto: { deviceUserId?: string; deviceUserIds?: string[] }, exceptId?: string) {
+    // The form's text field ("105, 2105") is the full list when sent;
+    // otherwise the deviceUserIds array is.
+    const raw = dto.deviceUserId !== undefined ? String(dto.deviceUserId ?? '').split(/[,;\s]+/) : Array.isArray(dto.deviceUserIds) ? dto.deviceUserIds : [];
+    const ids = [...new Set(raw.map((v) => String(v ?? '').trim()).filter(Boolean))].slice(0, 20);
+    dto.deviceUserIds = ids;
+    dto.deviceUserId = ids[0] || '';
+    if (!ids.length) return;
+    const clash: any = await this.employeeModel
+      .findOne({ ...(exceptId ? { _id: { $ne: exceptId } } : {}), $or: [{ deviceUserId: { $in: ids } }, { deviceUserIds: { $in: ids } }] })
+      .select('name employeeId deviceUserId deviceUserIds')
+      .lean();
+    if (clash) {
+      const taken = ids.find((i) => i === clash.deviceUserId || (clash.deviceUserIds || []).includes(i));
+      throw new BadRequestException(`Device ID / PIN ${taken} is already used by ${clash.name}${clash.employeeId ? ` (${clash.employeeId})` : ''}.`);
+    }
   }
 
   async remove(id: string) {
@@ -235,6 +260,10 @@ export class EmployeeService {
     if (updateDto.mobileNumber !== undefined) {
       // Clearing a number someone already has is not allowed: it is their login ID.
       updateDto.mobileNumber = await this.cleanMobile(updateDto.mobileNumber, { required: !!employee.mobileNumber, exceptId: id });
+    }
+
+    if ((updateDto as any).deviceUserId !== undefined || (updateDto as any).deviceUserIds !== undefined) {
+      await this.normalizeDeviceIds(updateDto as any, id);
     }
 
     const previousPhoto = employee.photo;

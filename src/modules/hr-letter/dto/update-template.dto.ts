@@ -75,6 +75,15 @@ export class TemplateSectionDto {
   introText?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  detailsKey?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  optional?: boolean;
+
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(60)
   @IsString({ each: true })
@@ -83,6 +92,10 @@ export class TemplateSectionDto {
 }
 
 export class UpdateTemplateDto {
+  @IsOptional()
+  @IsIn(['', 'letter', 'certificate'])
+  documentKind?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(120)
@@ -134,6 +147,11 @@ export class UpdateTemplateDto {
   @IsOptional()
   @IsBoolean()
   hasEmployeeAcknowledgment?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  acknowledgementText?: string;
 
   @IsOptional()
   @IsIn(['active', 'inactive'])

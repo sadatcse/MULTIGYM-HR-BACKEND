@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsMongoId,
   IsNotEmpty,
@@ -67,4 +68,9 @@ export class BulkIssueAssetDto {
   @IsOptional()
   @IsString()
   issueNotes?: string;
+
+  // Issue the official letter the employee signs (on by default).
+  @IsOptional()
+  @IsBoolean()
+  issueLetter?: boolean;
 }

@@ -23,6 +23,13 @@ export class Branch {
   @Prop({ trim: true, default: '' })
   website: string;
 
+  @Prop({ trim: true, lowercase: true, default: '' })
+  email: string;
+
+  // The branch's own logo (certificates, ID cards, letters).
+  @Prop({ trim: true, default: '' })
+  logo: string;
+
   @Prop({ trim: true, default: '' })
   openingTime: string;
 

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AssetAssignment, AssetAssignmentDocument } from './schemas/asset-assignment.schema';
@@ -9,21 +9,37 @@ import { IssueAssetDto } from './dto/issue-asset.dto';
 import { BulkIssueAssetDto } from './dto/bulk-issue-asset.dto';
 import { ReturnAssetDto } from './dto/return-asset.dto';
 import { AssetTransactionService } from '../asset-transaction/asset-transaction.service';
+import { HrLetterService } from '../hr-letter/hr-letter.service';
+import { Actor } from '../hr-config/hr-access.service';
 
 const ASSET_POPULATE = {
   path: 'asset',
   populate: { path: 'assetType', select: 'name category trackingType returnable requiresSize requiresSerialNumber replacementIntervalMonths' },
 };
 const EMPLOYEE_POPULATE = { path: 'employee', select: 'name employeeId photo department branch designation status' };
+const LETTER_FIELDS = 'letterType letterNumber letterDate status version signedCopy.url signedCopy.fileName signedCopy.uploadedAt createdAt';
+const LETTER_POPULATE = [
+  { path: 'receiveLetter', select: LETTER_FIELDS },
+  { path: 'returnLetters', select: LETTER_FIELDS },
+];
+
+const DAMAGE_BN: Record<string, string> = { none: 'নেই', damaged: 'ক্ষতিগ্রস্ত', lost: 'হারানো', repair: 'মেরামত প্রয়োজন' };
+const isoDay = (d: any) => {
+  const date = d ? new Date(d) : new Date();
+  return isNaN(date.getTime()) ? new Date().toISOString().slice(0, 10) : date.toISOString().slice(0, 10);
+};
 
 @Injectable()
 export class AssetAssignmentService implements OnModuleInit {
+  private readonly logger = new Logger(AssetAssignmentService.name);
+
   constructor(
     @InjectModel(AssetAssignment.name) private readonly assignmentModel: Model<AssetAssignmentDocument>,
     @InjectModel(Asset.name) private readonly assetModel: Model<AssetDocument>,
     @InjectModel(AssetType.name) private readonly assetTypeModel: Model<AssetTypeDocument>,
     @InjectModel(Employee.name) private readonly employeeModel: Model<EmployeeDocument>,
     private readonly transactionService: AssetTransactionService,
+    private readonly hrLetterService: HrLetterService,
   ) {}
 
   async onModuleInit() {
@@ -69,7 +85,7 @@ export class AssetAssignmentService implements OnModuleInit {
     }
   }
 
-  async issue(dto: IssueAssetDto) {
+  async issue(dto: IssueAssetDto, actor?: Actor) {
     const employee = await this.employeeModel.findById(dto.employee).exec();
     if (!employee) {
       throw new BadRequestException('Employee not found');
@@ -192,10 +208,19 @@ export class AssetAssignmentService implements OnModuleInit {
       notes: dto.issueNotes || `Issued ${quantity} unit(s) to ${employeeName}`,
     });
 
-    return this.assignmentModel.findById(created._id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE);
+    // 5. Asset Receive Letter for the employee to sign — always for assets
+    // marked "letter required", otherwise only when asked for at issue time.
+    // A letter failure never undoes the issue; HR can generate it later.
+    if (actor && ((asset as any).requiresLetter === true || dto.issueLetter === true)) {
+      await this.raiseLetter(created, 'receive', actor, asset, assetType).catch((err) =>
+        this.logger.warn(`Asset receive letter not created for ${created._id}: ${err?.message}`),
+      );
+    }
+
+    return this.assignmentModel.findById(created._id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE).populate(LETTER_POPULATE);
   }
 
-  async bulkIssue(dto: BulkIssueAssetDto) {
+  async bulkIssue(dto: BulkIssueAssetDto, actor?: Actor) {
     if (!dto.employees || dto.employees.length === 0) {
       throw new BadRequestException('At least one employee must be selected.');
     }
@@ -214,7 +239,7 @@ export class AssetAssignmentService implements OnModuleInit {
           employee: entry.employee,
           size: entry.size || dto.size,
           quantity: entry.quantity || dto.quantity,
-        });
+        }, actor);
         results.push(assignment);
       } catch (err) {
         errors.push({ employeeId: entry.employee, error: err.message || 'Failed to issue asset' });
@@ -263,7 +288,7 @@ export class AssetAssignmentService implements OnModuleInit {
       this.assignmentModel
         .find(filter)
         .populate(EMPLOYEE_POPULATE)
-        .populate(ASSET_POPULATE)
+        .populate(ASSET_POPULATE).populate(LETTER_POPULATE)
         .sort({ issueDate: -1 })
         .skip(skip)
         .limit(limit),
@@ -293,15 +318,15 @@ export class AssetAssignmentService implements OnModuleInit {
     return this.assignmentModel
       .find(filter)
       .populate(EMPLOYEE_POPULATE)
-      .populate(ASSET_POPULATE)
+      .populate(ASSET_POPULATE).populate(LETTER_POPULATE)
       .sort({ issueDate: -1 });
   }
 
   async findByAsset(assetId: string) {
-    return this.assignmentModel.find({ asset: assetId }).populate(EMPLOYEE_POPULATE).sort({ issueDate: -1 });
+    return this.assignmentModel.find({ asset: assetId }).populate(EMPLOYEE_POPULATE).populate(LETTER_POPULATE).sort({ issueDate: -1 });
   }
 
-  async returnAsset(id: string, dto: ReturnAssetDto) {
+  async returnAsset(id: string, dto: ReturnAssetDto, actor?: Actor) {
     const assignment = await this.assignmentModel.findById(id);
     if (!assignment) {
       throw new NotFoundException('Assignment not found');
@@ -401,7 +426,111 @@ export class AssetAssignmentService implements OnModuleInit {
       });
     }
 
-    return this.assignmentModel.findById(id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE);
+    // Asset Return (delivery) Letter for this hand-back: always for "letter
+    // required" assets; otherwise when the item was issued with a receive
+    // letter (unless switched off) or when asked for explicitly.
+    const wantsReturnLetter =
+      (asset as any)?.requiresLetter === true || dto.issueLetter === true || (!!assignment.receiveLetter && dto.issueLetter !== false);
+    if (actor && wantsReturnLetter) {
+      await this.raiseLetter(assignment, 'return', actor, asset, null, returnQty).catch((err) =>
+        this.logger.warn(`Asset return letter not created for ${assignment._id}: ${err?.message}`),
+      );
+    }
+
+    return this.assignmentModel.findById(id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE).populate(LETTER_POPULATE);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Asset letters (receive on issue, return on hand-back)
+  // ---------------------------------------------------------------------------
+
+  private async raiseLetter(assignment: AssetAssignmentDocument, kind: 'receive' | 'return', actor: Actor, asset?: any, assetType?: any, returnQty?: number) {
+    if (!assignment.employee) throw new BadRequestException('This record is not linked to an employee account, so no letter can be issued');
+    asset = asset || (await this.assetModel.findById(assignment.asset).lean());
+    assetType = assetType || (asset?.assetType ? await this.assetTypeModel.findById(asset.assetType).lean() : null);
+    // Short name for the subject line ("Laptop (SM-X210)"); the long
+    // description / spec text goes in its own row of the info table.
+    const typeName = assetType?.name || '';
+    const code = asset?.assetCode || '';
+    const assetName = typeName && code ? `${typeName} (${code})` : typeName || code || 'Company Asset';
+    const size = assignment.size && assignment.size !== 'N/A' ? assignment.size : '';
+    const common = {
+      assetName,
+      assetCode: code,
+      assetDescription: asset?.description || '',
+      assetType: assetType?.name || '',
+      sizeVariant: size,
+      issueDate: isoDay(assignment.issueDate),
+    };
+
+    let inputData: Record<string, any>;
+    let letterDate: string;
+    if (kind === 'receive') {
+      const returnable = asset?.returnable !== false && assetType?.returnable !== false;
+      letterDate = isoDay(assignment.issueDate);
+      inputData = {
+        ...common,
+        serialNumber: asset?.serialNumber || '',
+        quantity: String(assignment.quantity || 1),
+        issueCondition: assignment.issueCondition || '',
+        returnable: returnable ? 'হ্যাঁ — চাহিদা অনুযায়ী / চাকরি ত্যাগের সময় ফেরতযোগ্য' : 'না — এককালীন প্রদান',
+        issuedBy: assignment.issuedBy || actor.name,
+        issueNotes: assignment.issueNotes || '',
+      };
+    } else {
+      if (!(assignment.quantityReturned > 0)) throw new BadRequestException('Nothing has been returned on this record yet');
+      letterDate = isoDay(assignment.returnDate);
+      inputData = {
+        ...common,
+        issuedQuantity: String(assignment.quantity || 1),
+        returnQuantity: String(returnQty ?? assignment.quantityReturned),
+        pendingQuantity: String(assignment.quantityPending ?? 0),
+        returnDate: isoDay(assignment.returnDate),
+        returnCondition: assignment.returnCondition || '',
+        damageStatus: DAMAGE_BN[assignment.damageOrLoss] || 'নেই',
+        receivedBy: assignment.returnedTo || actor.name,
+        returnNotes: assignment.returnNotes || '',
+      };
+    }
+
+    const letter = await this.hrLetterService.createSystemLetter({
+      employeeId: String(assignment.employee),
+      letterType: kind === 'receive' ? 'asset_receive' : 'asset_return',
+      letterDate,
+      inputData,
+      source: { module: 'asset-assignment', refId: assignment._id },
+      actor,
+    });
+    await this.assignmentModel.updateOne(
+      { _id: assignment._id },
+      kind === 'receive' ? { $set: { receiveLetter: letter._id } } : { $push: { returnLetters: letter._id } },
+    );
+    return letter;
+  }
+
+  // Generates a missing letter for an existing record (assets issued before
+  // letters existed, or when the toggle was off at issue/return time).
+  async generateLetter(id: string, kind: string, actor: Actor) {
+    if (kind !== 'receive' && kind !== 'return') throw new BadRequestException('Letter kind must be "receive" or "return"');
+    const assignment = await this.assignmentModel.findById(id);
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    if (kind === 'receive' && assignment.receiveLetter) {
+      const letters: any[] = await this.hrLetterService.getLettersBySource([assignment._id]);
+      const current = letters.find((l) => String(l._id) === String(assignment.receiveLetter));
+      if (current && current.status !== 'cancelled') throw new BadRequestException('A receive letter already exists for this assignment');
+    }
+    await this.raiseLetter(assignment, kind, actor);
+    return this.assignmentModel.findById(id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE).populate(LETTER_POPULATE);
+  }
+
+  // Attaches (or removes) the signed scan of one of this record's letters.
+  async setLetterSignedCopy(id: string, letterId: string, file: { url: string; fileName?: string } | null, actor: Actor) {
+    const assignment = await this.assignmentModel.findById(id).lean();
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    const owned = [assignment.receiveLetter, ...(assignment.returnLetters || [])].some((l) => l && String(l) === letterId);
+    if (!owned) throw new BadRequestException('This letter does not belong to the selected assignment');
+    await this.hrLetterService.setSignedCopy(letterId, file, actor, undefined, true);
+    return this.assignmentModel.findById(id).populate(EMPLOYEE_POPULATE).populate(ASSET_POPULATE).populate(LETTER_POPULATE);
   }
 
   // Exit Clearance: pending returnable items belonging to employees who have
@@ -417,7 +546,7 @@ export class AssetAssignmentService implements OnModuleInit {
     const assignments = await this.assignmentModel
       .find(filter)
       .populate(EMPLOYEE_POPULATE)
-      .populate(ASSET_POPULATE)
+      .populate(ASSET_POPULATE).populate(LETTER_POPULATE)
       .sort({ issueDate: 1 });
 
     // Exit Clearance: pending returnable items belonging to employees who have
@@ -468,7 +597,7 @@ export class AssetAssignmentService implements OnModuleInit {
       this.assignmentModel
         .find(filter)
         .populate(EMPLOYEE_POPULATE)
-        .populate(ASSET_POPULATE)
+        .populate(ASSET_POPULATE).populate(LETTER_POPULATE)
         .sort({ issueDate: -1 })
         .skip(skip)
         .limit(Number(limit)),
@@ -549,7 +678,7 @@ export class AssetAssignmentService implements OnModuleInit {
     const [pendingReturns, damagedAssets, activeAssignments, lowStockAssets] = await Promise.all([
       this.findPendingReturns(),
       this.assetModel.find({ status: { $in: ['damaged', 'lost'] } }).populate('assetType', 'name category'),
-      this.assignmentModel.find({ status: 'active' }).populate('employee', 'name').populate(ASSET_POPULATE),
+      this.assignmentModel.find({ status: 'active' }).populate('employee', 'name').populate(ASSET_POPULATE).populate(LETTER_POPULATE),
       this.assetModel.find({ isLowStock: true }).populate('assetType', 'name category'),
     ]);
 

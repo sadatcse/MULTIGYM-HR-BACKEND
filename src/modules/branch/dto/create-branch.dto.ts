@@ -80,6 +80,14 @@ export class CreateBranchDto {
 
   @IsOptional()
   @IsString()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  logo?: string;
+
+  @IsOptional()
+  @IsString()
   openingTime?: string;
 
   @IsOptional()

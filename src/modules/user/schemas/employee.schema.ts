@@ -191,9 +191,17 @@ export class Employee {
   @Prop({ type: Number, default: 0 })
   grossSalary?: number;
 
-  // User ID / PIN enrolled on the ZKTeco / biometric device.
+  // User ID / PIN enrolled on the ZKTeco / biometric device (the first one).
   @Prop({ trim: true, index: true, sparse: true })
   deviceUserId?: string;
+
+  // Every device user ID / PIN of the employee (e.g. one per branch device).
+  @Prop({ type: [String], default: [], index: true })
+  deviceUserIds?: string[];
+
+  // Expo push tokens of the employee's signed-in phones (mobile app).
+  @Prop({ type: [String], default: [], select: false })
+  pushTokens?: string[];
 
   @Prop({
     type: [

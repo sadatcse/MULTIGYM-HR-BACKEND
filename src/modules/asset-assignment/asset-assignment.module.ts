@@ -8,6 +8,7 @@ import { AssetType, AssetTypeSchema } from '../asset-type/schemas/asset-type.sch
 import { Employee, EmployeeSchema } from '../user/schemas/employee.schema';
 
 import { AssetTransactionModule } from '../asset-transaction/asset-transaction.module';
+import { HrLetterModule } from '../hr-letter/hr-letter.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { AssetTransactionModule } from '../asset-transaction/asset-transaction.m
       { name: Employee.name, schema: EmployeeSchema },
     ]),
     AssetTransactionModule,
+    HrLetterModule,
   ],
   controllers: [AssetAssignmentController],
   providers: [AssetAssignmentService],

@@ -72,6 +72,14 @@ export class AssetAssignment {
 
   @Prop({ enum: ['none', 'damaged', 'lost', 'repair'], default: 'none' })
   damageOrLoss: string;
+
+  // Asset Receive Letter the employee signs when taking the item.
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'EmployeeHrLetter', default: null })
+  receiveLetter?: Types.ObjectId | null;
+
+  // One Asset Return Letter per return (partial returns raise several).
+  @Prop({ type: [{ type: MongooseSchema.Types.ObjectId, ref: 'EmployeeHrLetter' }], default: [] })
+  returnLetters: Types.ObjectId[];
 }
 
 export const AssetAssignmentSchema = SchemaFactory.createForClass(AssetAssignment);

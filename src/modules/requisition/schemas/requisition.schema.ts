@@ -108,11 +108,46 @@ export class Requisition {
   @Prop({ enum: ['pending', 'partial', 'delivered'], default: 'pending' })
   deliveryStatus: string;
 
+  // Purchase invoice: our number (PINV-…), the vendor's invoice number,
+  // priced lines, totals, payment and the uploaded vendor invoice / bill.
   @Prop({ type: SchemaTypes.Mixed, default: null })
-  purchase: { date: string; invoiceNo: string; actualAmount: number; paymentMethod: string; note: string } | null;
+  purchase: {
+    purchaseNo?: string;
+    date: string;
+    invoiceNo: string;
+    vendorName?: string;
+    vendorPhone?: string;
+    items?: Array<{ itemId: string; name: string; unit?: string; quantity: number; unitPrice: number; total: number }>;
+    subtotal?: number;
+    discount?: number;
+    vat?: number;
+    otherCharges?: number;
+    actualAmount: number;
+    paymentMethod: string;
+    paymentStatus?: string;
+    paidAmount?: number;
+    note: string;
+    files?: Array<{ name: string; url: string }>;
+    by?: { id: string; name: string };
+  } | null;
 
+  // Latest delivery (kept for older screens); every delivery is in receipts.
   @Prop({ type: SchemaTypes.Mixed, default: null })
   receipt: { date: string; receivedBy: string; condition: string; note: string } | null;
+
+  // Received invoices / goods-received notes, one per delivery (GRN-…).
+  @Prop({ type: [SchemaTypes.Mixed], default: [] })
+  receipts: Array<{
+    grnNo: string;
+    date: string;
+    receivedBy: { id: string; name: string };
+    items: Array<{ itemId: string; name: string; unit?: string; quantity: number }>;
+    condition: string;
+    challanNo?: string;
+    note: string;
+    files: Array<{ name: string; url: string }>;
+    at: Date;
+  }>;
 
   @Prop({ type: [{ name: String, url: String }], default: [] })
   attachments: Array<{ name: string; url: string }>;

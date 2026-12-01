@@ -123,6 +123,7 @@ export class EmployeeHrLetter {
       titleBangla: string;
       titleEnglish?: string;
       introText?: string;
+      details?: string;
       clauses?: string[];
     }>;
     signatories: {
@@ -137,9 +138,13 @@ export class EmployeeHrLetter {
         company?: string;
         onBehalfOf?: string;
       };
+      // Signers in print order (newer letters); older letters have only
+      // issuedBy / approvedBy.
+      people?: Array<{ name: string; lines: Array<{ text: string; bold?: boolean }>; position: 'auto' | 'left' | 'center' | 'right' }>;
       copyTo?: string[];
     };
     acknowledgementRequired: boolean;
+    acknowledgementText?: string;
   };
 
   @Prop({ trim: true })
@@ -147,6 +152,44 @@ export class EmployeeHrLetter {
 
   @Prop({ trim: true })
   fileName?: string;
+
+  // The copy the employee signed, scanned and uploaded back (PDF/image).
+  @Prop({
+    type: {
+      url: String,
+      fileName: String,
+      uploadedAt: Date,
+      uploadedBy: { id: { type: Types.ObjectId, ref: 'User' }, name: String, role: String },
+    },
+    default: null,
+    _id: false,
+  })
+  // Reply deadline (e.g. show cause notice): the task created for the
+  // employee's written reply, the reminder stages already pushed
+  // (d2, d1, d0, over) and whether reminders are finished.
+  @Prop({ type: Types.ObjectId, ref: 'Task', default: null })
+  replyTaskId?: Types.ObjectId | null;
+
+  @Prop({ type: [String], default: [] })
+  deadlineReminders?: string[];
+
+  @Prop({ default: false })
+  deadlineDone?: boolean;
+
+  signedCopy?: {
+    url: string;
+    fileName?: string;
+    uploadedAt: Date;
+    uploadedBy?: { id: Types.ObjectId; name: string; role: string };
+  } | null;
+
+  // Which record raised this letter automatically (e.g. an asset handover).
+  @Prop({
+    type: { module: String, refId: { type: Types.ObjectId } },
+    default: null,
+    _id: false,
+  })
+  source?: { module: string; refId: Types.ObjectId } | null;
 
   @Prop({ trim: true })
   remarks?: string;
@@ -195,3 +238,4 @@ EmployeeHrLetterSchema.index({ employeeId: 1, letterType: 1 });
 EmployeeHrLetterSchema.index({ letterNumber: 1, version: 1 }, { unique: true });
 EmployeeHrLetterSchema.index({ branch: 1, status: 1, createdAt: -1 });
 EmployeeHrLetterSchema.index({ createdAt: -1 });
+EmployeeHrLetterSchema.index({ 'source.refId': 1, letterType: 1 });

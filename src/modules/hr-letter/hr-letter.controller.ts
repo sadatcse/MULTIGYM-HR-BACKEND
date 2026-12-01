@@ -1,9 +1,11 @@
 import { Body, Controller, Delete, Get, Headers, Ip, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { IssueCertificatesDto } from './dto/employee-certificate.dto';
+import { UpdateLetterLibraryDto } from './dto/letter-library.dto';
 import { HrLetterService } from './hr-letter.service';
 import { CreateLetterDto, PreviewLetterDto, UpdateDraftDto } from './dto/create-letter.dto';
 import { ReissueLetterDto } from './dto/reissue-letter.dto';
 import { QueryLetterDto } from './dto/query-letter.dto';
-import { CancelLetterDto, ClientAuditDto } from './dto/letter-action.dto';
+import { CancelLetterDto, ClientAuditDto, SignedCopyDto } from './dto/letter-action.dto';
 import { UpdateTemplateDto } from './dto/update-template.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -74,6 +76,70 @@ export class HrLetterController {
   }
 
   // ----- Audit ---------------------------------------------------------------
+
+  // Saved signers and "Copy to" list used by the Create letter page.
+  @Get('library')
+  @RequirePermission('hr-letters', 'view')
+  async getLibrary() {
+    return { success: true, data: await this.hrLetterService.getLibrary() };
+  }
+
+  @Put('library')
+  @RequirePermission('hr-letters', 'edit')
+  async updateLibrary(@Body() dto: UpdateLetterLibraryDto) {
+    return { success: true, data: await this.hrLetterService.updateLibrary(dto) };
+  }
+
+  // Employee Management → Employee Documents / ID cards.
+  @Get('employee-documents/people')
+  @RequirePermission('employee-documents', 'view')
+  async documentPeople(@Req() req: any, @Query('includeInactive') includeInactive?: string, @Query('branch') branch?: string) {
+    const data = await this.hrLetterService.documentPeople(await this.actor(req), { includeInactive: includeInactive === 'true', branch: branch || undefined });
+    return { success: true, data };
+  }
+
+  @Get('employee-documents/id-card')
+  @RequirePermission('employee-documents', 'view')
+  async idCardSettings() {
+    return { success: true, data: (await this.hrLetterService.getLibrary())?.idCard || {} };
+  }
+
+  @Put('employee-documents/id-card')
+  @RequirePermission('employee-documents', 'edit')
+  async saveIdCardSettings(@Body() body: Record<string, any>) {
+    return { success: true, data: (await this.hrLetterService.updateLibrary({ idCard: body || {} }))?.idCard || {} };
+  }
+
+  // Certificates (Employee Documents → Certificates).
+  @Get('employee-documents/certificate-settings')
+  @RequirePermission('employee-documents', 'view')
+  async certificateSettings() {
+    return { success: true, data: await this.hrLetterService.getCertificateSettings() };
+  }
+
+  @Put('employee-documents/certificate-settings')
+  @RequirePermission('employee-documents', 'edit')
+  async saveCertificateSettings(@Body() body: Record<string, any>) {
+    return { success: true, data: await this.hrLetterService.saveCertificateSettings(body) };
+  }
+
+  @Get('employee-documents/certificates')
+  @RequirePermission('employee-documents', 'view')
+  async listCertificates(@Req() req: any, @Query('employeeId') employeeId?: string, @Query('type') type?: string, @Query('limit') limit?: string) {
+    return { success: true, data: await this.hrLetterService.listCertificates(await this.actor(req), { employeeId, type, limit: Number(limit) || undefined }) };
+  }
+
+  @Post('employee-documents/certificates')
+  @RequirePermission('employee-documents', 'add')
+  async issueCertificates(@Body() dto: IssueCertificatesDto, @Req() req: any) {
+    return { success: true, data: await this.hrLetterService.issueCertificates(dto, await this.actor(req)) };
+  }
+
+  @Post('employee-documents/certificates/:id/cancel')
+  @RequirePermission('employee-documents', 'edit')
+  async cancelCertificate(@Param('id') id: string, @Body('reason') reason: string, @Req() req: any) {
+    return { success: true, data: await this.hrLetterService.cancelCertificate(id, reason, await this.actor(req)) };
+  }
 
   @Get('audit-history')
   @RequirePermission('hr-letters', 'view')
@@ -177,6 +243,22 @@ export class HrLetterController {
   async cancelLetter(@Param('id') id: string, @Body() dto: CancelLetterDto, @Req() req: any, @Ip() ip: string, @Headers('user-agent') userAgent: string) {
     const data = await this.hrLetterService.cancelLetter(id, dto.reason, await this.actor(req), { ip, userAgent });
     return { success: true, data, message: 'Letter cancelled' };
+  }
+
+  // Signed copy: the employee signs the printed letter, HR scans it, uploads
+  // it via /upload/document?folder=hr-letters and attaches the link here.
+  @Put(':id/signed-copy')
+  @RequirePermission('hr-letters', 'edit')
+  async attachSignedCopy(@Param('id') id: string, @Body() dto: SignedCopyDto, @Req() req: any, @Ip() ip: string, @Headers('user-agent') userAgent: string) {
+    const data = await this.hrLetterService.setSignedCopy(id, dto, await this.actor(req), { ip, userAgent });
+    return { success: true, data, message: 'Signed copy saved' };
+  }
+
+  @Delete(':id/signed-copy')
+  @RequirePermission('hr-letters', 'edit')
+  async removeSignedCopy(@Param('id') id: string, @Req() req: any, @Ip() ip: string, @Headers('user-agent') userAgent: string) {
+    const data = await this.hrLetterService.setSignedCopy(id, null, await this.actor(req), { ip, userAgent });
+    return { success: true, data, message: 'Signed copy removed' };
   }
 
   @Post(':id/audit')

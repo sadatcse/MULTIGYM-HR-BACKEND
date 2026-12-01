@@ -21,6 +21,10 @@ export class CreateAssetDto {
   returnable?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  requiresLetter?: boolean;
+
+  @IsOptional()
   @IsString()
   size?: string;
 

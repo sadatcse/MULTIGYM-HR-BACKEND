@@ -2,6 +2,7 @@ import { Controller, Get, Headers, UnauthorizedException } from '@nestjs/common'
 import { TaskReminderService } from '../task/task-reminder.service';
 import { UnifiedReminderService } from '../accountability/unified-reminder.service';
 import { AttendanceService } from '../attendance/attendance.service';
+import { HrLetterService } from '../hr-letter/hr-letter.service';
 import { addDays, todayStr } from '../../common/helpers/hr-date.helper';
 
 // Vercel's free (Hobby) plan only allows cron jobs to fire once per day, so
@@ -21,6 +22,7 @@ export class CronController {
     private readonly taskReminderService: TaskReminderService,
     private readonly unifiedReminderService: UnifiedReminderService,
     private readonly attendanceService: AttendanceService,
+    private readonly hrLetterService: HrLetterService,
   ) {}
 
   // Vercel Cron Jobs always trigger via a GET request.
@@ -42,6 +44,9 @@ export class CronController {
       .processDate(addDays(todayStr(), -1))
       .catch((e) => ({ error: e?.message || 'attendance processing failed' }));
 
-    return { success: true, taskStats, accountabilityResult, attendance };
+    // Phone reminders before HR letter reply deadlines (show cause notice).
+    const letterDeadlines = await this.hrLetterService.runDeadlineReminders().catch((e) => ({ error: e?.message || 'letter reminders failed' }));
+
+    return { success: true, taskStats, accountabilityResult, attendance, letterDeadlines };
   }
 }

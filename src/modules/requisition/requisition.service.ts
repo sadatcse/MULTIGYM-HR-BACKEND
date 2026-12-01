@@ -5,12 +5,13 @@ import { Employee, EmployeeDocument } from '../user/schemas/employee.schema';
 import { Requisition, RequisitionDocument } from './schemas/requisition.schema';
 import { Actor, HrAccessService } from '../hr-config/hr-access.service';
 import { createWithRefNo } from '../../common/helpers/ref-no.helper';
-import { isDateStr, todayStr } from '../../common/helpers/hr-date.helper';
+import { formatRefNo, isDateStr, todayStr } from '../../common/helpers/hr-date.helper';
 import { buildChain, roleKey, stepAccess, stepRoleKeys } from '../hr-config/approval-tree';
 
 type Action = 'verify' | 'approve' | 'reject' | 'order' | 'purchase' | 'receive' | 'cancel';
 
 const round = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const cleanFiles = (files: any) => (Array.isArray(files) ? files : []).filter((f) => f?.url).map((f) => ({ name: String(f.name || 'file').slice(0, 160), url: String(f.url) })).slice(0, 10);
 
 @Injectable()
 export class RequisitionService {
@@ -160,7 +161,9 @@ export class RequisitionService {
       if (branches) filter.branch = { $in: branches };
     }
     if (query.mine === 'true') filter['requestedBy.id'] = actor.id;
-    if (query.status && query.status !== 'all') filter.status = query.status === 'open' ? { $in: ['submitted', 'verified', 'approved', 'purchased'] } : query.status;
+    if (query.status && query.status !== 'all') {
+      filter.status = query.status === 'open' ? { $in: ['submitted', 'verified', 'approved', 'purchased'] } : String(query.status).includes(',') ? { $in: String(query.status).split(',') } : query.status;
+    }
     if (query.priority && query.priority !== 'all') filter.priority = query.priority;
     if (query.search) {
       filter.$or = [
@@ -204,7 +207,11 @@ export class RequisitionService {
     if (actor.scope === 'branch') filter.branch = { $in: actor.branches };
     const rows = await this.model.find(filter).sort({ createdAt: 1 }).lean();
     const out: any[] = [];
-    for (const doc of rows) if ((await this.availableActions(doc, actor)).some((a) => a !== 'cancel')) out.push(doc);
+    const canQuote = r.admin || r.purchase;
+    for (const doc of rows) {
+      const availableActions = await this.availableActions(doc, actor);
+      if (availableActions.some((a) => a !== 'cancel')) out.push({ ...doc, availableActions, canQuote: canQuote && ['submitted', 'verified', 'approved'].includes(doc.status) });
+    }
     return out;
   }
 
@@ -250,6 +257,49 @@ export class RequisitionService {
     if (!r.admin && !r.purchase) throw new ForbiddenException('Not allowed');
     if (!['submitted', 'verified'].includes(doc.status)) throw new BadRequestException('Quotations are locked after approval');
     doc.quotations = doc.quotations.filter((q) => String(q._id) !== quotationId) as any;
+    await doc.save();
+    return doc;
+  }
+
+  // Next purchase-invoice (PINV-YYYY-NNNN) or received-invoice (GRN-YYYY-NNNN)
+  // number, after the highest one issued this year.
+  private async nextDocNo(prefix: 'PINV' | 'GRN') {
+    const year = new Date().getFullYear();
+    const base = `${prefix}-${year}-`;
+    const re = new RegExp(`^${base}\\d+$`);
+    const nums: string[] =
+      prefix === 'PINV'
+        ? (await this.model.find({ 'purchase.purchaseNo': re }, { 'purchase.purchaseNo': 1 }).lean()).map((d: any) => d.purchase?.purchaseNo)
+        : (await this.model.aggregate([{ $match: { 'receipts.grnNo': re } }, { $unwind: '$receipts' }, { $match: { 'receipts.grnNo': re } }, { $project: { n: '$receipts.grnNo' } }])).map((d: any) => d.n);
+    const max = nums.reduce((m, n) => Math.max(m, parseInt(String(n).slice(base.length), 10) || 0), 0);
+    return formatRefNo(prefix, year, max + 1);
+  }
+
+  /**
+   * Adds or removes uploaded files: target "purchase" (vendor invoice / bill)
+   * or "receipt" (delivery challan / signed received invoice, by grnNo).
+   */
+  async updateFiles(id: string, dto: { target: string; grnNo?: string; add?: any[]; remove?: string }, actor: Actor) {
+    const doc = await this.model.findById(id);
+    if (!doc) throw new NotFoundException('Requisition not found');
+    const r = await this.roles(actor);
+    const branchLead = actor.scope === 'branch' && actor.branches.includes(doc.branch);
+    if (dto.target === 'purchase') {
+      if (!r.purchase && actor.scope !== 'all') throw new ForbiddenException('Only purchase staff can change the purchase invoice files');
+      if (!doc.purchase) throw new BadRequestException('Create the purchase invoice first');
+      const files = (doc.purchase.files || []).filter((f) => f.url !== dto.remove);
+      doc.purchase.files = [...files, ...cleanFiles(dto.add)].slice(0, 15);
+      doc.markModified('purchase');
+    } else if (dto.target === 'receipt') {
+      if (!r.purchase && !branchLead && actor.scope !== 'all' && doc.requestedBy?.id !== actor.id) throw new ForbiddenException('Not allowed');
+      const rec = doc.receipts.find((x) => x.grnNo === dto.grnNo);
+      if (!rec) throw new BadRequestException('Received invoice not found');
+      rec.files = [...(rec.files || []).filter((f) => f.url !== dto.remove), ...cleanFiles(dto.add)].slice(0, 15);
+      doc.markModified('receipts');
+    } else {
+      throw new BadRequestException('Unknown file target');
+    }
+    this.push(doc, dto.remove ? 'file_removed' : 'file_uploaded', dto.target === 'purchase' ? 'Purchase invoice' : `Received invoice ${dto.grnNo}`, actor);
     await doc.save();
     return doc;
   }
@@ -312,22 +362,75 @@ export class RequisitionService {
         if (dto.vendorName) doc.vendorName = dto.vendorName;
         break;
       case 'purchase': {
-        const actual = round(dto.actualAmount);
-        if (!(actual > 0)) throw new BadRequestException('Actual purchase amount is required');
+        // Priced lines (purchase invoice) or, from older screens, one amount.
+        const lines = Array.isArray(dto.items)
+          ? dto.items
+              .map((l: any) => {
+                const item = doc.items.find((i) => String(i._id) === String(l.itemId));
+                const quantity = Math.max(0, Number(l.quantity) || 0);
+                const unitPrice = round(l.unitPrice);
+                return item && quantity > 0 ? { itemId: String(item._id), name: item.name, unit: item.unit || 'pcs', quantity, unitPrice, total: round(quantity * unitPrice) } : null;
+              })
+              .filter(Boolean)
+          : [];
+        if (Array.isArray(dto.items) && !lines.length) throw new BadRequestException('Add at least one purchased item with a quantity');
+        const subtotal = round(lines.reduce((s: number, l: any) => s + l.total, 0));
+        const discount = round(dto.discount);
+        const vat = round(dto.vat);
+        const otherCharges = round(dto.otherCharges);
+        const actual = lines.length ? round(subtotal - discount + vat + otherCharges) : round(dto.actualAmount);
+        if (!(actual > 0)) throw new BadRequestException('The invoice total must be greater than 0');
+        const paidAmount = dto.paidAmount === undefined || dto.paidAmount === '' ? actual : round(dto.paidAmount);
         doc.purchase = {
-          date: dto.date || todayStr(),
-          invoiceNo: dto.invoiceNo || '',
+          purchaseNo: await this.nextDocNo('PINV'),
+          date: isDateStr(dto.date) ? dto.date : todayStr(),
+          invoiceNo: String(dto.invoiceNo || '').trim(),
+          vendorName: String(dto.vendorName || doc.vendorName || '').trim(),
+          vendorPhone: String(dto.vendorPhone || '').trim(),
+          items: lines,
+          subtotal,
+          discount,
+          vat,
+          otherCharges,
           actualAmount: actual,
           paymentMethod: dto.paymentMethod || '',
+          paidAmount,
+          paymentStatus: paidAmount >= actual ? 'paid' : paidAmount > 0 ? 'partial' : 'due',
           note: remarks,
+          files: cleanFiles(dto.files),
+          by: { id: actor.id, name: actor.name },
         };
-        if (dto.vendorName) doc.vendorName = dto.vendorName;
+        if (dto.vendorName) doc.vendorName = String(dto.vendorName).trim();
+        doc.markModified('purchase');
         doc.purchaseStatus = 'purchased';
         doc.status = 'purchased';
         break;
       }
       case 'receive': {
-        if (Array.isArray(dto.receivedItems)) {
+        if (Array.isArray(dto.deliveryItems)) {
+          // This delivery's quantities, added to what arrived before.
+          const lines: any[] = [];
+          for (const di of dto.deliveryItems) {
+            const item = doc.items.find((i) => String(i._id) === String(di.itemId));
+            const qty = Math.max(0, Number(di.quantity) || 0);
+            if (!item || !qty) continue;
+            item.receivedQuantity = (item.receivedQuantity || 0) + qty;
+            lines.push({ itemId: String(item._id), name: item.name, unit: item.unit || 'pcs', quantity: qty });
+          }
+          if (!lines.length) throw new BadRequestException('Enter the quantity received for at least one item');
+          doc.receipts.push({
+            grnNo: await this.nextDocNo('GRN'),
+            date: isDateStr(dto.date) ? dto.date : todayStr(),
+            receivedBy: { id: actor.id, name: actor.name },
+            items: lines,
+            condition: dto.condition || 'good',
+            challanNo: String(dto.challanNo || '').trim(),
+            note: remarks,
+            files: cleanFiles(dto.files),
+            at: new Date(),
+          });
+          doc.markModified('receipts');
+        } else if (Array.isArray(dto.receivedItems)) {
           for (const ri of dto.receivedItems) {
             const item = doc.items.find((i) => String(i._id) === ri.itemId);
             if (item) item.receivedQuantity = Math.max(0, Number(ri.quantity) || 0);

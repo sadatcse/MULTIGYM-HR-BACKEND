@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Actor, actorRef, escapeRegex, GymAssetCoreService, round2, toDate, valuesOf } from './gym-asset-core.service';
 import { GymAssetDisposal, GymAssetDisposalDocument, GymAssetMaintenance, GymAssetMaintenanceDocument, GymAssetTransfer, GymAssetTransferDocument } from './schemas/gym-asset-records.schema';
+import { GymAssetMaintenancePlan, GymAssetMaintenancePlanDocument } from './schemas/gym-asset-plan.schema';
 import { CompleteDueDto, CreateDisposalDto, CreateMaintenanceDto, CreateTransferDto, UpdateDisposalDto, UpdateMaintenanceDto } from './dto/gym-asset.dto';
 
 const isDup = (e: any) => e?.code === 11000;
@@ -39,6 +40,7 @@ export class GymAssetOpsService {
     @InjectModel(GymAssetTransfer.name) private readonly transferModel: Model<GymAssetTransferDocument>,
     @InjectModel(GymAssetMaintenance.name) private readonly maintenanceModel: Model<GymAssetMaintenanceDocument>,
     @InjectModel(GymAssetDisposal.name) private readonly disposalModel: Model<GymAssetDisposalDocument>,
+    @InjectModel(GymAssetMaintenancePlan.name) private readonly planModel: Model<GymAssetMaintenancePlanDocument>,
   ) {}
 
   private assetIdFilter(q: Record<string, any>, ...fields: string[]) {
@@ -286,9 +288,11 @@ export class GymAssetOpsService {
 
   // ---------------------------------------------------------------- schedule (next due)
   /**
-   * Each active asset's next scheduled maintenance: the next date on its most
-   * recent (not cancelled) maintenance record. Assets whose latest record is
-   * still open are left out (the work is already under way).
+   * Everything due, in one list:
+   *  - each active asset's next maintenance date from its most recent (not
+   *    cancelled) maintenance record — pending and in-progress records count
+   *    too, flagged `open` (finish that work instead of "Done");
+   *  - every asset on an active recurring maintenance plan (`source: 'plan'`).
    */
   async listDue(q: Record<string, any>) {
     const today = new Date(`${new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`);
@@ -298,9 +302,11 @@ export class GymAssetOpsService {
       { $sort: { maintenanceDate: -1, createdAt: -1 } },
       { $group: { _id: '$asset', rec: { $first: '$$ROOT' } } },
       { $replaceRoot: { newRoot: '$rec' } },
-      { $match: { status: 'completed', nextMaintenanceDate: { $ne: null } } },
+      { $match: { nextMaintenanceDate: { $ne: null } } },
     ]);
-    const assetFilter: Record<string, any> = { _id: { $in: latest.map((r) => r.asset) }, status: 'active' };
+    const plans = await this.planModel.find({ status: 'active' }).lean();
+    const planAssetIds = plans.flatMap((p: any) => p.assets.map((a: any) => a.asset));
+    const assetFilter: Record<string, any> = { _id: { $in: [...latest.map((r) => r.asset), ...planAssetIds] }, status: 'active' };
     for (const key of ['location', 'category'] as const) {
       if (!q[key] || q[key] === 'all') continue;
       if (!Types.ObjectId.isValid(q[key])) throw new BadRequestException(`Invalid ${key}`);
@@ -318,22 +324,45 @@ export class GymAssetOpsService {
       .populate('place', 'name')
       .lean();
     const byAsset = new Map(assets.map((a: any) => [String(a._id), a]));
-    const all = latest
+    const all: any[] = latest
       .filter((r) => byAsset.has(String(r.asset)))
       .map((r) => {
         const daysLeft = Math.round((new Date(r.nextMaintenanceDate).getTime() - today.getTime()) / DAY);
         const bucket = daysLeft < 0 ? 'overdue' : daysLeft <= 7 ? 'week' : daysLeft <= 30 ? 'month' : 'later';
         const interval = r.maintenanceDate ? Math.round((new Date(r.nextMaintenanceDate).getTime() - new Date(r.maintenanceDate).getTime()) / DAY) : 0;
         return {
+          source: 'record',
+          key: String(r._id),
+          open: ['pending', 'in_progress'].includes(r.status),
           asset: byAsset.get(String(r.asset)),
           dueDate: r.nextMaintenanceDate,
           daysLeft,
           bucket,
           intervalDays: interval > 0 ? interval : 0,
-          last: { _id: r._id, maintenanceId: r.maintenanceId, maintenanceType: r.maintenanceType, maintenanceDate: r.maintenanceDate, completionDate: r.completionDate, serviceProvider: r.serviceProvider, technician: r.technician, cost: r.cost },
+          last: { _id: r._id, maintenanceId: r.maintenanceId, status: r.status, maintenanceType: r.maintenanceType, maintenanceDate: r.maintenanceDate, completionDate: r.completionDate, serviceProvider: r.serviceProvider, technician: r.technician, cost: r.cost },
         };
-      })
-      .sort((a, b) => a.daysLeft - b.daysLeft);
+      });
+    const openIds = new Set(latest.filter((r) => ['pending', 'in_progress'].includes(r.status)).map((r) => String(r.asset)));
+    for (const p of plans as any[]) {
+      for (const line of p.assets) {
+        const asset = byAsset.get(String(line.asset));
+        if (!asset) continue;
+        const daysLeft = Math.round((new Date(line.nextDue).getTime() - today.getTime()) / DAY);
+        all.push({
+          source: 'plan',
+          key: `${p._id}:${line.asset}`,
+          open: openIds.has(String(line.asset)),
+          asset,
+          dueDate: line.nextDue,
+          daysLeft,
+          bucket: daysLeft < 0 ? 'overdue' : daysLeft <= 7 ? 'week' : daysLeft <= 30 ? 'month' : 'later',
+          intervalDays: 0,
+          plan: { _id: p._id, planId: p.planId, title: p.title, every: p.every, unit: p.unit, anchor: p.anchor, maintenanceType: p.maintenanceType, serviceProvider: p.serviceProvider },
+          last: line.lastDone ? { maintenanceId: line.lastMaintenanceId, maintenanceType: p.maintenanceType, maintenanceDate: line.lastDone, serviceProvider: p.serviceProvider } : null,
+        });
+      }
+    }
+    all.sort((a, b) => a.daysLeft - b.daysLeft);
     const summary = { overdue: 0, week: 0, month: 0, later: 0, total: all.length };
     for (const r of all) summary[r.bucket] += 1;
     const window = q.window || 'all';

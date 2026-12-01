@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Actor, actorRef, GymAssetCoreService, HistoryEntry, toDate, valuesOf } from './gym-asset-core.service';
+import { Actor, actorRef, escapeRegex, GymAssetCoreService, HistoryEntry, toDate, valuesOf } from './gym-asset-core.service';
 import { GymAssetDisposal, GymAssetDisposalDocument, GymAssetMaintenance, GymAssetMaintenanceDocument, GymAssetTransfer, GymAssetTransferDocument } from './schemas/gym-asset-records.schema';
 import { CreateGymAssetDto, UpdateGymAssetDto } from './dto/gym-asset.dto';
 
@@ -79,6 +79,26 @@ export class GymAssetService {
       .limit(Math.min(30, parseInt(q.limit, 10) || 20))
       .lean();
     return rows;
+  }
+
+  /**
+   * Barcode / QR scan: finds one asset by its code (the barcode), serial
+   * number, or id (the QR sticker carries the details-page URL). Disposed
+   * assets are returned too, so a scan can say "this one was disposed".
+   */
+  async lookup(raw: string) {
+    let code = String(raw || '').trim();
+    const fromUrl = code.match(/gym-assets\/([a-f0-9]{24})/i);
+    if (fromUrl) code = fromUrl[1];
+    if (!code) throw new BadRequestException('Scan or type an asset code');
+    const exact = { $regex: `^${escapeRegex(code)}$`, $options: 'i' };
+    const or: Record<string, any>[] = [{ assetCode: exact }, { serialNumber: exact }];
+    if (Types.ObjectId.isValid(code) && code.length === 24) or.unshift({ _id: new Types.ObjectId(code) });
+    const asset: any = await this.populateList(this.core.assetModel.find({ $or: or }).select(`${LIST_FIELDS} images`).slice('images', 1).limit(2)).lean();
+    if (!asset.length) throw new NotFoundException(`No asset found for "${code}"`);
+    // An exact code match wins over a serial number that happens to be equal.
+    const best = asset.find((a: any) => String(a._id) === code || a.assetCode.toLowerCase() === code.toLowerCase()) || asset[0];
+    return this.withValues(best);
   }
 
   async findOne(id: string) {

@@ -1,3 +1,6 @@
+import { EXTRA_SECTIONS } from './extra-sections.data';
+import { EMPLOYEE_DOCUMENT_TEMPLATES } from './employee-document-templates.data';
+
 export interface DefaultLetterTemplateDef {
   letterType: string;
   name: string;
@@ -6,6 +9,7 @@ export interface DefaultLetterTemplateDef {
   memoPrefix: string;
   subjectTemplate: string;
   hasEmployeeAcknowledgment: boolean;
+  acknowledgementText?: string;
   infoFields: Array<{
     key: string;
     labelBangla: string;
@@ -14,17 +18,35 @@ export interface DefaultLetterTemplateDef {
     employeeField?: string;
     required: boolean;
     defaultValue?: string;
+    type?: string;
   }>;
   sections: Array<{
     sectionNumber: string;
     titleBangla: string;
     titleEnglish?: string;
     introText?: string;
+    detailsKey?: string;
+    // Optional sections are printed only when HR ticks them while creating
+    // the letter.
+    optional?: boolean;
     clauses?: string[];
   }>;
 }
 
-export const DEFAULT_HR_LETTER_TEMPLATES: DefaultLetterTemplateDef[] = [
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+export const toBanglaNumber = (n: number) => String(n).replace(/\d/g, (d) => BN_DIGITS[Number(d)]);
+const fromBanglaNumber = (s: string) => Number(String(s || '').replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)))) || 0;
+
+// The optional extra sections for a letter type, numbered after `sections`.
+export function extraSectionsFor(letterType: string, sections: Array<{ sectionNumber?: string; titleBangla: string }>) {
+  const have = new Set(sections.map((s) => s.titleBangla));
+  let n = sections.reduce((max, s) => Math.max(max, fromBanglaNumber(s.sectionNumber || '')), sections.length + 1);
+  return (EXTRA_SECTIONS[letterType] || [])
+    .filter((x) => !have.has(x.titleBangla))
+    .map((x) => ({ sectionNumber: toBanglaNumber(++n), ...x, ...(x.clauses ? { clauses: [...x.clauses] } : {}), optional: true }));
+}
+
+const BASE_TEMPLATES: DefaultLetterTemplateDef[] = [
   // 1. APPOINTMENT LETTER
   {
     letterType: 'appointment',
@@ -449,6 +471,7 @@ export const DEFAULT_HR_LETTER_TEMPLATES: DefaultLetterTemplateDef[] = [
       {
         sectionNumber: '২',
         titleBangla: 'অভিযোগের বিবরণ',
+        detailsKey: 'incidentDescription',
         introText: 'অত্যন্ত দুঃখের সাথে জানানো যাচ্ছে যে, উপরোক্ত তারিখে আপনার বিরুদ্ধে সুনির্দিষ্ট বিষয়ে অভিযোগ কর্তৃপক্ষের নিকট উপস্থাপিত হয়েছে এবং প্রাথমিক অনুসন্ধানে তার সত্যতা পাওয়া গিয়েছে। উক্ত আচরণ প্রতিষ্ঠানের শৃঙ্খলা ও কর্মপরিবেশের জন্য ক্ষতিকর এবং একজন দায়িত্বশীল কর্মীর নিকট হতে কোনোভাবেই প্রত্যাশিত নয়।',
       },
       {
@@ -505,6 +528,7 @@ export const DEFAULT_HR_LETTER_TEMPLATES: DefaultLetterTemplateDef[] = [
       {
         sectionNumber: '২',
         titleBangla: 'অভিযোগের বিবরণ',
+        detailsKey: 'incidentDescription',
         introText: 'আপনার বিরুদ্ধে গুরুতর শৃঙ্খলাভঙ্গ ও দায়িত্বে অবহেলার অভিযোগ কর্তৃপক্ষের গোচরীভূত হয়েছে। প্রাথমিকভাবে উক্ত অভিযোগ প্রতিষ্ঠানের চাকরি বিধি ও নীতিমালার সুস্পষ্ট লঙ্ঘন হিসেবে প্রতীয়মান হয়েছে, যা গুরুতর অসদাচরণ হিসেবে গণ্য হওয়ার যোগ্য।',
       },
       {
@@ -725,4 +749,111 @@ export const DEFAULT_HR_LETTER_TEMPLATES: DefaultLetterTemplateDef[] = [
       },
     ],
   },
+
+  // 14. ASSET RECEIVE LETTER (raised automatically when an asset is issued)
+  {
+    letterType: 'asset_receive',
+    name: 'Asset Receive / Handover Letter',
+    titleBangla: 'সম্পদ গ্রহণ পত্র',
+    titleEnglish: 'Asset Receive Letter',
+    memoPrefix: 'MGP/HR/AST',
+    subjectTemplate: 'বিষয়ঃ প্রতিষ্ঠানের সম্পদ ({{assetName}}) গ্রহণ ও সংরক্ষণের দায়িত্ব প্রসঙ্গে।',
+    hasEmployeeAcknowledgment: true,
+    acknowledgementText:
+      'আমি উপরোক্ত সম্পদটি উল্লিখিত অবস্থায় বুঝে পেয়েছি। আমি এর যথাযথ ব্যবহার ও সংরক্ষণের দায়িত্ব গ্রহণ করছি এবং কর্তৃপক্ষের চাহিদা অনুযায়ী অথবা চাকরি ত্যাগের সময় তা অক্ষত অবস্থায় ফেরত প্রদান করতে বাধ্য থাকব।',
+    infoFields: [
+      { key: 'employeeName', labelBangla: 'কর্মচারীর নাম', source: 'employee', employeeField: 'name', required: true },
+      { key: 'employeeCode', labelBangla: 'Employee ID', source: 'employee', employeeField: 'employeeId', required: true },
+      { key: 'designation', labelBangla: 'পদবী', source: 'employee', employeeField: 'jobPosition', required: true },
+      { key: 'department', labelBangla: 'বিভাগ', source: 'employee', employeeField: 'department', required: false },
+      { key: 'branch', labelBangla: 'কর্মস্থল / শাখা', source: 'employee', employeeField: 'branches', required: false },
+      { key: 'assetName', labelBangla: 'সম্পদের নাম', labelEnglish: 'Asset', source: 'custom', required: true },
+      { key: 'assetCode', labelBangla: 'সম্পদ কোড', labelEnglish: 'Asset Code', source: 'custom', required: true },
+      { key: 'assetDescription', labelBangla: 'বিবরণ / স্পেসিফিকেশন', labelEnglish: 'Description', source: 'custom', required: false, type: 'textarea' },
+      { key: 'assetType', labelBangla: 'সম্পদের ধরন', labelEnglish: 'Asset Type', source: 'custom', required: false },
+      { key: 'sizeVariant', labelBangla: 'সাইজ / ভ্যারিয়েন্ট', labelEnglish: 'Size / Variant', source: 'custom', required: false },
+      { key: 'serialNumber', labelBangla: 'সিরিয়াল নম্বর', labelEnglish: 'Serial No.', source: 'custom', required: false },
+      { key: 'quantity', labelBangla: 'পরিমাণ', labelEnglish: 'Quantity', source: 'custom', required: true, type: 'number' },
+      { key: 'issueCondition', labelBangla: 'প্রদানকালীন অবস্থা', labelEnglish: 'Condition', source: 'custom', required: false },
+      { key: 'issueDate', labelBangla: 'প্রদানের তারিখ', labelEnglish: 'Issue Date', source: 'custom', required: true },
+      { key: 'returnable', labelBangla: 'ফেরতযোগ্য', labelEnglish: 'Returnable', source: 'custom', required: false, defaultValue: 'হ্যাঁ' },
+      { key: 'issuedBy', labelBangla: 'প্রদানকারী', labelEnglish: 'Issued By', source: 'custom', required: false },
+      { key: 'issueNotes', labelBangla: 'মন্তব্য', labelEnglish: 'Notes', source: 'custom', required: false, type: 'textarea' },
+    ],
+    sections: [
+      {
+        sectionNumber: '২',
+        titleBangla: 'সম্পদ হস্তান্তর',
+        introText:
+          'এতদ্বারা প্রত্যয়ন করা যাচ্ছে যে, প্রতিষ্ঠানের দাপ্তরিক কাজের সুবিধার্থে উপরোক্ত তথ্য বিবরণীতে উল্লিখিত সম্পদটি {{issueDate}} তারিখে জনাব/জনাবা {{employeeName}} ({{employeeCode}}), {{designation}}-এর নিকট হস্তান্তর করা হলো। সম্পদটি Multi Gym Premium & Multi Gym-এর নিজস্ব সম্পত্তি এবং শুধুমাত্র দাপ্তরিক কাজে ব্যবহারযোগ্য।',
+      },
+      {
+        sectionNumber: '৩',
+        titleBangla: 'ব্যবহার ও সংরক্ষণের শর্তাবলী',
+        clauses: [
+          '(ক) সম্পদটি শুধুমাত্র প্রতিষ্ঠানের দাপ্তরিক কাজে ব্যবহার করতে হবে; ব্যক্তিগত বা অন্য কোনো উদ্দেশ্যে ব্যবহার করা যাবে না।',
+          '(খ) কর্তৃপক্ষের লিখিত অনুমতি ছাড়া সম্পদটি অন্য কারো নিকট হস্তান্তর, ধার বা বিক্রয় করা যাবে না।',
+          '(গ) সম্পদটি যত্নসহকারে ও নিরাপদে সংরক্ষণ করা গ্রহীতার দায়িত্ব।',
+          '(ঘ) সম্পদ হারানো, চুরি বা ক্ষতিগ্রস্ত হলে তাৎক্ষণিকভাবে লিখিতভাবে কর্তৃপক্ষকে অবহিত করতে হবে।',
+          '(ঙ) অবহেলাজনিত কারণে সম্পদ হারানো বা ক্ষতিগ্রস্ত হলে প্রতিষ্ঠানের নীতিমালা অনুযায়ী ক্ষতিপূরণ বেতন হতে কর্তন করা হতে পারে।',
+          '(চ) ফেরতযোগ্য সম্পদ কর্তৃপক্ষের চাহিদা অনুযায়ী অথবা বদলি/চাকরি ত্যাগের সময় অবশ্যই ফেরত প্রদান করে Clearance গ্রহণ করতে হবে।',
+        ],
+      },
+    ],
+  },
+
+  // 15. ASSET RETURN / DELIVERY LETTER (raised automatically on return)
+  {
+    letterType: 'asset_return',
+    name: 'Asset Return / Delivery Letter',
+    titleBangla: 'সম্পদ ফেরত প্রদান পত্র',
+    titleEnglish: 'Asset Return Letter',
+    memoPrefix: 'MGP/HR/ASR',
+    subjectTemplate: 'বিষয়ঃ প্রতিষ্ঠানের সম্পদ ({{assetName}}) ফেরত প্রদান ও গ্রহণ প্রসঙ্গে।',
+    hasEmployeeAcknowledgment: true,
+    acknowledgementText:
+      'আমি উপরোক্ত সম্পদটি উল্লিখিত পরিমাণ ও অবস্থায় প্রতিষ্ঠানের নিকট ফেরত প্রদান করলাম এবং উপরের তথ্য সঠিক বলে স্বীকার করছি।',
+    infoFields: [
+      { key: 'employeeName', labelBangla: 'কর্মচারীর নাম', source: 'employee', employeeField: 'name', required: true },
+      { key: 'employeeCode', labelBangla: 'Employee ID', source: 'employee', employeeField: 'employeeId', required: true },
+      { key: 'designation', labelBangla: 'পদবী', source: 'employee', employeeField: 'jobPosition', required: true },
+      { key: 'branch', labelBangla: 'কর্মস্থল / শাখা', source: 'employee', employeeField: 'branches', required: false },
+      { key: 'assetName', labelBangla: 'সম্পদের নাম', labelEnglish: 'Asset', source: 'custom', required: true },
+      { key: 'assetCode', labelBangla: 'সম্পদ কোড', labelEnglish: 'Asset Code', source: 'custom', required: true },
+      { key: 'assetDescription', labelBangla: 'বিবরণ / স্পেসিফিকেশন', labelEnglish: 'Description', source: 'custom', required: false, type: 'textarea' },
+      { key: 'assetType', labelBangla: 'সম্পদের ধরন', labelEnglish: 'Asset Type', source: 'custom', required: false },
+      { key: 'sizeVariant', labelBangla: 'সাইজ / ভ্যারিয়েন্ট', labelEnglish: 'Size / Variant', source: 'custom', required: false },
+      { key: 'issueDate', labelBangla: 'প্রদানের তারিখ', labelEnglish: 'Issue Date', source: 'custom', required: false },
+      { key: 'issuedQuantity', labelBangla: 'প্রদত্ত পরিমাণ', labelEnglish: 'Issued Qty', source: 'custom', required: false, type: 'number' },
+      { key: 'returnQuantity', labelBangla: 'ফেরত পরিমাণ', labelEnglish: 'Returned Qty', source: 'custom', required: true, type: 'number' },
+      { key: 'pendingQuantity', labelBangla: 'অবশিষ্ট (ফেরত বাকি)', labelEnglish: 'Still Pending', source: 'custom', required: false, type: 'number' },
+      { key: 'returnDate', labelBangla: 'ফেরতের তারিখ', labelEnglish: 'Return Date', source: 'custom', required: true },
+      { key: 'returnCondition', labelBangla: 'ফেরতকালীন অবস্থা', labelEnglish: 'Condition', source: 'custom', required: false },
+      { key: 'damageStatus', labelBangla: 'ক্ষতি / হারানো', labelEnglish: 'Damage / Loss', source: 'custom', required: false, defaultValue: 'নেই' },
+      { key: 'receivedBy', labelBangla: 'গ্রহণকারী', labelEnglish: 'Received By', source: 'custom', required: false },
+      { key: 'returnNotes', labelBangla: 'মন্তব্য', labelEnglish: 'Notes', source: 'custom', required: false, type: 'textarea' },
+    ],
+    sections: [
+      {
+        sectionNumber: '২',
+        titleBangla: 'সম্পদ ফেরত গ্রহণ',
+        introText:
+          'এতদ্বারা প্রত্যয়ন করা যাচ্ছে যে, জনাব/জনাবা {{employeeName}} ({{employeeCode}}), {{designation}}-কে ইতিপূর্বে প্রদত্ত উপরোক্ত সম্পদটি তিনি {{returnDate}} তারিখে প্রতিষ্ঠানের নিকট ফেরত প্রদান করেছেন এবং তা {{receivedBy}} কর্তৃক গ্রহণ করা হয়েছে।',
+      },
+      {
+        sectionNumber: '৩',
+        titleBangla: 'দায় নিষ্পত্তি',
+        clauses: [
+          '(ক) ফেরতকৃত পরিমাণের জন্য সংশ্লিষ্ট কর্মচারীর সম্পদ-সংক্রান্ত দায় এতদ্বারা নিষ্পত্তি করা হলো।',
+          '(খ) কোনো পরিমাণ ফেরত বাকি থাকলে তা পরবর্তীতে ফেরত প্রদান না করা পর্যন্ত কর্মচারীর দায় বহাল থাকবে।',
+          '(গ) ফেরতকালীন কোনো ক্ষতি বা হারানো সম্পদের ক্ষেত্রে প্রতিষ্ঠানের নীতিমালা অনুযায়ী ব্যবস্থা গ্রহণ করা হবে।',
+        ],
+      },
+    ],
+  },
 ];
+
+export const DEFAULT_HR_LETTER_TEMPLATES: DefaultLetterTemplateDef[] = [...BASE_TEMPLATES, ...EMPLOYEE_DOCUMENT_TEMPLATES].map((t) => ({
+  ...t,
+  sections: [...t.sections, ...extraSectionsFor(t.letterType, t.sections)],
+}));

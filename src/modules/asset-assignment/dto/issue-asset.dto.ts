@@ -1,4 +1,4 @@
-import { IsDateString, IsMongoId, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsMongoId, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class IssueAssetDto {
   @IsMongoId({ message: 'A valid employee is required' })
@@ -31,4 +31,9 @@ export class IssueAssetDto {
   @IsOptional()
   @IsString()
   issueNotes?: string;
+
+  // Issue the official letter the employee signs (on by default).
+  @IsOptional()
+  @IsBoolean()
+  issueLetter?: boolean;
 }
