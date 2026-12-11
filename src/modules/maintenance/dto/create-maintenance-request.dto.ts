@@ -1,4 +1,4 @@
-import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEnum, IsMongoId, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { MaintenanceCategory, MaintenancePriority } from '../schemas/maintenance-request.schema';
 
 // Deliberately exposes only what an employee is allowed to set. There is no
@@ -25,4 +25,9 @@ export class CreateMaintenanceRequestDto {
   @IsArray()
   @IsOptional()
   photos?: string[];
+
+  // Gym asset the problem is about (picked from the list or scanned).
+  @IsOptional()
+  @IsMongoId({ message: 'Pick a valid asset' })
+  gymAsset?: string;
 }

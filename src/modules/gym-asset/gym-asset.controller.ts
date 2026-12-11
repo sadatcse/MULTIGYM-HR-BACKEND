@@ -11,6 +11,7 @@ import {
   CompleteDueDto,
   CreateCategoryDto,
   CreateDisposalDto,
+  BulkCreateGymAssetDto,
   CreateGymAssetDto,
   CreateLocationDto,
   CreateMaintenanceDto,
@@ -195,6 +196,14 @@ export class GymAssetController {
   @RequirePermission(REGISTER, 'add')
   async create(@Body() dto: CreateGymAssetDto, @Req() req: any) {
     return { success: true, message: 'Asset added', data: await this.assets.create(dto, await this.actor(req)) };
+  }
+
+  @Post('assets/bulk')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission(REGISTER, 'add')
+  async bulkCreate(@Body() dto: BulkCreateGymAssetDto, @Req() req: any) {
+    const data = await this.assets.bulkCreate(dto, await this.actor(req));
+    return { success: true, message: `${data.count} asset${data.count === 1 ? '' : 's'} added`, data };
   }
 
   @Patch('assets/:id')

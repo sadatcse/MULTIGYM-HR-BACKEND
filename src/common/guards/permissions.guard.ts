@@ -24,6 +24,7 @@ export const SELF_SERVICE_KEYS = new Set([
   'my-requisitions',
   'my-letters',
   'maintenance-create',
+  'maintenance-assets',
   'requisition-create',
   'requisition-details',
   'leave-details',

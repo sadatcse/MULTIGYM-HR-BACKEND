@@ -38,6 +38,9 @@ import {
   TaskEventType,
 } from '../task/schemas/task-audit-log.schema';
 import { CreateMaintenanceRequestDto } from './dto/create-maintenance-request.dto';
+import { GymAssetCoreService, escapeRegex } from '../gym-asset/gym-asset-core.service';
+import { GymAssetOpsService } from '../gym-asset/gym-asset-ops.service';
+import { UpdateMaintenanceDto } from '../gym-asset/dto/gym-asset.dto';
 import {
   AssignMaintenanceDto,
   AddWorkUpdateDto,
@@ -47,6 +50,8 @@ import {
 } from './dto/maintenance-actions.dto';
 
 const ADMIN_ROLES = ['SUPERADMIN', 'SUPER ADMIN', 'ADMIN', 'DIRECTOR', 'MANAGER', 'MD'];
+
+const CLOSED_STATUSES = [MaintenanceStatus.COMPLETED, MaintenanceStatus.REJECTED, MaintenanceStatus.CANCELLED];
 
 @Injectable()
 export class MaintenanceService implements OnModuleInit {
@@ -67,6 +72,8 @@ export class MaintenanceService implements OnModuleInit {
     private readonly assigneeModel: Model<TaskAssigneeDocument>,
     @InjectModel(TaskAuditLog.name)
     private readonly auditLogModel: Model<TaskAuditLogDocument>,
+    private readonly gymCore: GymAssetCoreService,
+    private readonly gymOps: GymAssetOpsService,
   ) {}
 
   async onModuleInit() {
@@ -244,7 +251,7 @@ export class MaintenanceService implements OnModuleInit {
   // requester's own employee record, never taken from the client.
   async createRequest(dto: CreateMaintenanceRequestDto, user: any) {
     const userId = this.getUserId(user);
-    const employee = await this.employeeModel.findById(userId).select('branches');
+    const employee = await this.employeeModel.findById(userId).select('branches name');
     if (!employee) {
       throw new BadRequestException('Employee profile not found for the current user');
     }
@@ -262,8 +269,149 @@ export class MaintenanceService implements OnModuleInit {
       createdBy: userId,
     });
 
-    const saved = await request.save();
-    return this.findById(saved._id.toString(), user);
+    // About a gym asset: link it, and put the problem on the asset's repair
+    // log (Gym Assets › Maintenance) as a pending record, unless the asset
+    // already has an open one, which is then linked instead.
+    let createdRepair: any = null;
+    if (dto.gymAsset) {
+      const asset = await this.gymCore.activeAsset(dto.gymAsset);
+      const already = await this.requestModel
+        .findOne({ gymAsset: asset._id, status: { $nin: CLOSED_STATUSES } })
+        .select('issue status')
+        .lean();
+      if (already) {
+        throw new BadRequestException(`${asset.assetCode} is already reported ("${already.issue}", ${String(already.status).replace(/_/g, ' ').toLowerCase()}). Follow that request instead.`);
+      }
+      const names = await this.gymCore.namesOf([String(asset.location)], [String(asset.place)]);
+      request.gymAsset = asset._id;
+      request.assetCode = asset.assetCode;
+      request.assetName = asset.name;
+      request.assetLocation = [names.location.get(String(asset.location)), names.place.get(String(asset.place))].filter(Boolean).join(' › ');
+
+      const open = await this.gymOps.openRecord(asset._id);
+      if (open) {
+        request.assetMaintenance = open._id;
+        request.assetMaintenanceId = open.maintenanceId;
+        request.assetMaintenanceOwned = false;
+      } else {
+        createdRepair = await this.gymOps.createMaintenance(
+          {
+            asset: String(asset._id),
+            problem: [dto.issue.trim(), dto.description?.trim()].filter(Boolean).join(' — ').slice(0, 1000),
+            maintenanceType: 'repair',
+            maintenanceDate: new Date().toISOString().slice(0, 10),
+            status: 'pending',
+            remarks: `Reported by ${employee.name} through a maintenance request.`,
+            requestId: `mreq-${request._id}`,
+          } as any,
+          { id: String(userId), name: employee.name },
+        );
+        request.assetMaintenance = createdRepair._id;
+        request.assetMaintenanceId = createdRepair.maintenanceId;
+        request.assetMaintenanceOwned = true;
+      }
+    }
+
+    try {
+      const saved = await request.save();
+      return this.findById(saved._id.toString(), user);
+    } catch (e) {
+      // Don't leave a repair record behind for a request that wasn't saved.
+      if (createdRepair) await this.syncRepair(request, { status: 'cancelled', remarks: 'Maintenance request could not be saved' }, user, true);
+      throw e;
+    }
+  }
+
+  // ---------------------------------------------------------------- assets
+  /**
+   * Gym assets to report a problem about: any signed-in employee can search
+   * them (code, name, serial, brand) or scan a sticker. Only what is needed to
+   * pick one is returned (no prices), with any open request / repair on it.
+   */
+  async listAssets(query: any) {
+    const page = Math.max(1, parseInt(query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 30));
+    const filter: any = { status: 'active' };
+    const q = String(query.search || '').trim();
+    if (q) {
+      const re = { $regex: escapeRegex(q), $options: 'i' };
+      filter.$or = [{ assetCode: re }, { name: re }, { serialNumber: re }, { brand: re }, { modelNumber: re }];
+    }
+    if (query.location && Types.ObjectId.isValid(query.location)) filter.location = new Types.ObjectId(query.location);
+    if (query.condition && query.condition !== 'all') filter.condition = query.condition;
+    const [assets, total] = await Promise.all([
+      this.assetQuery(filter).sort({ assetCode: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      this.gymCore.assetModel.countDocuments(filter),
+    ]);
+    return { assets: await this.withOpenWork(assets), total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
+  }
+
+  /** One asset by sticker: asset code, serial number, or the QR link (…/gym-assets/<id>). */
+  async lookupAsset(raw: string) {
+    let code = String(raw || '').trim();
+    const fromUrl = code.match(/gym-assets\/([a-f0-9]{24})/i);
+    if (fromUrl) code = fromUrl[1];
+    if (!code) throw new BadRequestException('Scan or type an asset code');
+    const exact = { $regex: `^${escapeRegex(code)}$`, $options: 'i' };
+    const or: any[] = [{ assetCode: exact }, { serialNumber: exact }];
+    if (Types.ObjectId.isValid(code) && code.length === 24) or.unshift({ _id: new Types.ObjectId(code) });
+    const found: any[] = await this.assetQuery({ $or: or }).limit(2).lean();
+    if (!found.length) throw new NotFoundException(`No asset found for "${code}"`);
+    const best = found.find((a) => String(a._id) === code || a.assetCode.toLowerCase() === code.toLowerCase()) || found[0];
+    if (best.status !== 'active') throw new BadRequestException(`${best.assetCode} is disposed and can't take maintenance`);
+    const [withWork] = await this.withOpenWork([best]);
+    return withWork;
+  }
+
+  private assetQuery(filter: any) {
+    return this.gymCore.assetModel
+      .find(filter)
+      .select('assetCode name brand modelNumber serialNumber category location place condition status images')
+      .slice('images', 1)
+      .populate('category', 'name')
+      .populate('location', 'name')
+      .populate('place', 'name');
+  }
+
+  private async withOpenWork(assets: any[]) {
+    const ids = assets.map((a) => a._id);
+    const [repairs, requests] = await Promise.all([
+      this.gymOps.openRecordsFor(ids),
+      this.requestModel.find({ gymAsset: { $in: ids }, status: { $nin: CLOSED_STATUSES } }).select('gymAsset issue status priority createdAt').sort({ createdAt: -1 }).lean(),
+    ]);
+    const reqBy = new Map<string, any>();
+    for (const r of requests) if (!reqBy.has(String(r.gymAsset))) reqBy.set(String(r.gymAsset), { _id: r._id, issue: r.issue, status: r.status, priority: r.priority });
+    return assets.map((a) => ({
+      _id: a._id,
+      assetCode: a.assetCode,
+      name: a.name,
+      brand: a.brand || '',
+      modelNumber: a.modelNumber || '',
+      serialNumber: a.serialNumber || '',
+      category: a.category?.name || '',
+      location: a.location ? { _id: a.location._id, name: a.location.name } : null,
+      place: a.place ? { _id: a.place._id, name: a.place.name } : null,
+      condition: a.condition,
+      image: a.images?.[0]?.url || '',
+      openRepair: repairs.get(String(a._id)) || null,
+      openRequest: reqBy.get(String(a._id)) || null,
+    }));
+  }
+
+  /**
+   * Carries the request's outcome over to the asset repair record it opened.
+   * Never blocks the request itself: a repair record already moved on by
+   * hand (e.g. completed on the Gym Assets page) is just left as it is.
+   */
+  private async syncRepair(request: any, change: Partial<UpdateMaintenanceDto>, user: any, force = false) {
+    if (!request?.assetMaintenance || (!request.assetMaintenanceOwned && !force)) return;
+    try {
+      const userId = this.getUserId(user);
+      const emp = await this.employeeModel.findById(userId).select('name').lean();
+      await this.gymOps.updateMaintenance(String(request.assetMaintenance), change as UpdateMaintenanceDto, { id: String(userId), name: emp?.name || '' });
+    } catch (e) {
+      this.logger.warn(`Repair record ${request.assetMaintenanceId} not updated (${change.status}): ${(e as Error).message}`);
+    }
   }
 
   async findMyRequests(query: any, user: any) {
@@ -432,6 +580,15 @@ export class MaintenanceService implements OnModuleInit {
     request.status = MaintenanceStatus.ASSIGNED;
     request.updatedBy = actorId as any;
 
+    // The asset is now being worked on: start its repair record.
+    if (request.assetMaintenanceOwned) {
+      const who =
+        dto.assignedToType === MaintenanceAssigneeType.EMPLOYEE
+          ? { technician: (await this.employeeModel.findById(dto.assignedToEmployee).select('name').lean())?.name || '' }
+          : { serviceProvider: (await this.vendorModel.findById(dto.assignedToVendor).select('name').lean())?.name || '' };
+      await this.syncRepair(request, { status: 'in_progress', ...who }, user);
+    }
+
     if (dto.assignedToType === MaintenanceAssigneeType.EMPLOYEE) {
       await this.syncTaskForMaintenance(request, actorId);
     } else if (request.linkedTask) {
@@ -535,6 +692,17 @@ export class MaintenanceService implements OnModuleInit {
     request.updatedBy = userId as any;
     await request.save();
 
+    await this.syncRepair(
+      request,
+      {
+        status: 'completed',
+        completionDate: new Date().toISOString().slice(0, 10),
+        ...(dto.actualCost !== undefined ? { cost: dto.actualCost } : {}),
+        ...(dto.update?.trim() ? { remarks: dto.update.trim().slice(0, 1000) } : {}),
+      },
+      user,
+    );
+
     // Sync to linked task: mark completed
     if (request.linkedTask) {
       try {
@@ -584,6 +752,8 @@ export class MaintenanceService implements OnModuleInit {
     request.updatedBy = this.getUserId(user) as any;
     await request.save();
 
+    await this.syncRepair(request, { status: 'cancelled', remarks: `Request rejected: ${dto.reason.trim()}`.slice(0, 1000) }, user);
+
     if (request.linkedTask) {
       try {
         await this.taskModel.findByIdAndUpdate(request.linkedTask, {
@@ -612,6 +782,8 @@ export class MaintenanceService implements OnModuleInit {
     request.cancellationReason = dto.reason.trim();
     request.updatedBy = this.getUserId(user) as any;
     await request.save();
+
+    await this.syncRepair(request, { status: 'cancelled', remarks: `Request cancelled: ${dto.reason.trim()}`.slice(0, 1000) }, user);
 
     if (request.linkedTask) {
       try {

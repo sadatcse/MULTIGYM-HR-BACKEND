@@ -56,6 +56,12 @@ export class GymAssetCoreService {
     return `${prefix}-${String(c.seq).padStart(5, '0')}`;
   }
 
+  /** `count` consecutive ids in one counter update (bulk inserts). */
+  async nextIds(prefix: string, count: number, session?: ClientSession) {
+    const c = await this.counterModel.findOneAndUpdate({ key: prefix }, { $inc: { seq: count } }, { upsert: true, new: true, session });
+    return Array.from({ length: count }, (_, i) => `${prefix}-${String(c.seq - count + 1 + i).padStart(5, '0')}`);
+  }
+
   async log(entries: HistoryEntry | HistoryEntry[], session?: ClientSession) {
     const list = [entries].flat();
     if (list.length) await this.historyModel.insertMany(list, { session });

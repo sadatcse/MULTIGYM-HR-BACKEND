@@ -17,8 +17,7 @@ import {
   MaxLength,
   Min,
   ValidateIf,
-  ValidateNested,
-} from 'class-validator';
+  ValidateNested, ArrayMinSize } from 'class-validator';
 import { ASSET_CONDITIONS, DISPOSAL_TYPES, MAINTENANCE_STATUSES, MAINTENANCE_TYPES } from '../schemas/gym-asset-common';
 
 export class FileDto {
@@ -179,6 +178,22 @@ export class CreateGymAssetDto extends Idempotent {
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
 }
 export class UpdateGymAssetDto extends PartialType(CreateGymAssetDto) {}
+
+// Several assets in one request: saved together or not at all.
+export class BulkCreateGymAssetDto {
+  // Retrying the same batch returns what was saved instead of adding it twice.
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  requestId?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Add at least one asset' })
+  @ArrayMaxSize(200, { message: 'Up to 200 assets at a time' })
+  @ValidateNested({ each: true })
+  @Type(() => CreateGymAssetDto)
+  rows: CreateGymAssetDto[];
+}
 
 // ---------------------------------------------------------------- operations
 export class CreateTransferDto extends Idempotent {

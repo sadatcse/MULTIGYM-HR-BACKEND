@@ -24,6 +24,8 @@ const WEBSITE_DIR =
 // serverless-http instead — a Vercel function can't call app.listen()).
 export async function createApp() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // JSON bodies up to 2 MB (default 100 KB): bulk asset add sends up to 200 rows.
+  app.useBodyParser('json', { limit: '2mb' });
 
   // Hosted behind a proxy (DigitalOcean App Platform / Vercel): trust the hop
   // in front so Express reads X-Forwarded-* instead of rejecting them.

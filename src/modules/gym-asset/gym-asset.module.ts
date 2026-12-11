@@ -46,5 +46,7 @@ import { GymAssetController } from './gym-asset.controller';
   ],
   controllers: [GymAssetController],
   providers: [GymAssetCoreService, GymAssetSetupService, GymAssetService, GymAssetOpsService, GymAssetReportService, GymAssetPlanService],
+  // Maintenance requests open and close repair-log records on an asset.
+  exports: [GymAssetCoreService, GymAssetOpsService],
 })
 export class GymAssetModule {}

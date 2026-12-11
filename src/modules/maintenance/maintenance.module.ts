@@ -9,6 +9,7 @@ import { TaskAssignee, TaskAssigneeSchema } from '../task/schemas/task-assignee.
 import { TaskAuditLog, TaskAuditLogSchema } from '../task/schemas/task-audit-log.schema';
 import { MaintenanceService } from './maintenance.service';
 import { MaintenanceController } from './maintenance.controller';
+import { GymAssetModule } from '../gym-asset/gym-asset.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { MaintenanceController } from './maintenance.controller';
       { name: TaskAssignee.name, schema: TaskAssigneeSchema },
       { name: TaskAuditLog.name, schema: TaskAuditLogSchema },
     ]),
+    GymAssetModule,
   ],
   controllers: [MaintenanceController],
   providers: [MaintenanceService],

@@ -124,6 +124,32 @@ export class MaintenanceRequest {
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Task' })
   linkedTask?: any;
+
+  // Gym asset the problem is about (optional). Code, name and where it stands
+  // are copied in so lists show them without a lookup.
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'GymAsset', index: true })
+  gymAsset?: any;
+
+  @Prop({ trim: true })
+  assetCode?: string;
+
+  @Prop({ trim: true })
+  assetName?: string;
+
+  @Prop({ trim: true })
+  assetLocation?: string;
+
+  // The asset's repair-log record (Gym Assets › Maintenance) for this request.
+  @Prop({ type: MongooseSchema.Types.ObjectId })
+  assetMaintenance?: any;
+
+  @Prop({ trim: true })
+  assetMaintenanceId?: string;
+
+  // true when this request opened that record, so the request's outcome
+  // (assigned / completed / rejected / cancelled) is carried over to it.
+  @Prop({ default: false })
+  assetMaintenanceOwned?: boolean;
 }
 
 export const MaintenanceRequestSchema = SchemaFactory.createForClass(MaintenanceRequest);

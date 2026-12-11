@@ -56,6 +56,17 @@ export class GymAssetOpsService {
     return { $or: [{ [idField]: re }, { assetCode: re }, { assetName: re }] };
   }
 
+  /** The asset's pending / in-progress repair record, if any. */
+  async openRecord(assetId: string | Types.ObjectId) {
+    return this.maintenanceModel.findOne({ asset: assetId, status: { $in: ['pending', 'in_progress'] } }).select('maintenanceId status').lean();
+  }
+
+  /** Open repair record ids for several assets: assetId -> maintenanceId. */
+  async openRecordsFor(assetIds: Types.ObjectId[]) {
+    const list = await this.maintenanceModel.find({ asset: { $in: assetIds }, status: { $in: ['pending', 'in_progress'] } }).select('asset maintenanceId status').lean();
+    return new Map(list.map((m: any) => [String(m.asset), { maintenanceId: m.maintenanceId, status: m.status }]));
+  }
+
   private async openMaintenance(assetId: Types.ObjectId) {
     const open = await this.maintenanceModel.findOne({ asset: assetId, status: { $in: ['pending', 'in_progress'] } }).select('maintenanceId').lean();
     return open?.maintenanceId;

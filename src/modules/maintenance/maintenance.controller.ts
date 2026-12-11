@@ -30,6 +30,19 @@ export class MaintenanceController {
     return { success: true, data };
   }
 
+  // Gym assets to report a problem about (search / pick from the list), and
+  // one asset by its sticker (barcode = asset code, QR = asset link). Open to
+  // every employee, like creating a request; no prices are returned.
+  @Get('assets')
+  async assets(@Query() query: any) {
+    return { success: true, data: await this.maintenanceService.listAssets(query) };
+  }
+
+  @Get('assets/lookup')
+  async assetLookup(@Query('code') code: string) {
+    return { success: true, data: await this.maintenanceService.lookupAsset(code) };
+  }
+
   @Get('dashboard')
   async getDashboardStats(@Req() req: any) {
     const data = await this.maintenanceService.getDashboardStats(req.user);

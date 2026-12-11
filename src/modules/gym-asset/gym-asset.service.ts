@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { Actor, actorRef, escapeRegex, GymAssetCoreService, HistoryEntry, toDate, valuesOf } from './gym-asset-core.service';
 import { GymAssetDisposal, GymAssetDisposalDocument, GymAssetMaintenance, GymAssetMaintenanceDocument, GymAssetTransfer, GymAssetTransferDocument } from './schemas/gym-asset-records.schema';
-import { CreateGymAssetDto, UpdateGymAssetDto } from './dto/gym-asset.dto';
+import { BulkCreateGymAssetDto, CreateGymAssetDto, UpdateGymAssetDto } from './dto/gym-asset.dto';
 
 const LIST_FIELDS = 'assetCode name category location place responsiblePerson quantity unit unitPrice purchaseDate warrantyExpiry condition status brand modelNumber serialNumber supplier createdAt';
 const day = (d?: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
@@ -151,42 +151,12 @@ export class GymAssetService {
     }
     await this.core.resolveCategory(dto.category);
     const where = await this.core.resolvePlace(dto.location, dto.place);
-    const purchaseDate = toDate(dto.purchaseDate);
-    const warrantyExpiry = this.dates(purchaseDate, dto.warrantyMonths, toDate(dto.warrantyExpiry));
     const by = actorRef(actor);
 
     try {
       return await this.core.inTransaction(async (session) => {
         const assetCode = await this.core.nextId('AST', session);
-        const [asset] = await this.core.assetModel.create(
-          [
-            {
-              ...dto,
-              assetCode,
-              name: dto.name.trim(),
-              responsiblePerson: (dto.responsiblePerson || '').trim(),
-              purchaseDate,
-              warrantyExpiry,
-              unit: (dto.unit || 'pcs').trim() || 'pcs',
-              condition: dto.condition || 'new',
-              status: 'active',
-              createdBy: by,
-              updatedBy: by,
-            },
-          ],
-          { session },
-        );
-        await this.core.log(
-          {
-            asset: asset._id,
-            assetCode,
-            event: 'created',
-            message: `Added to the register: ${asset.quantity} ${asset.unit} at ${where.location.name} › ${where.place.name}`,
-            by,
-          },
-          session,
-        );
-        return asset;
+        return this.insertAsset(dto, assetCode, where, by, session);
       });
     } catch (e) {
       // Two copies of the same retried request raced; hand back the one that won.
@@ -196,6 +166,107 @@ export class GymAssetService {
       }
       throw e;
     }
+  }
+
+  /**
+   * Many assets at once (bulk add). Every row is checked first; if any row is
+   * wrong nothing is saved and the answer lists each bad row (rowErrors, rows
+   * counted from 1). Otherwise all rows are saved in one transaction.
+   */
+  async bulkCreate(dto: BulkCreateGymAssetDto, actor: Actor) {
+    const rows = dto.rows || [];
+    const ids = dto.requestId ? rows.map((_, i) => `${dto.requestId}-${i}`) : [];
+    const already = async () => (ids.length ? this.core.assetModel.find({ requestId: { $in: ids } }).sort({ assetCode: 1 }).lean() : []);
+
+    // A retry of a batch that was already saved.
+    const saved = await already();
+    if (saved.length) return { count: saved.length, assets: saved };
+
+    const categories = new Map<string, Promise<unknown>>();
+    const places = new Map<string, Promise<Awaited<ReturnType<GymAssetCoreService['resolvePlace']>>>>();
+    const rowErrors: Array<{ row: number; message: string }> = [];
+    const wheres = await Promise.all(
+      rows.map(async (r, i) => {
+        try {
+          if (!categories.has(r.category)) categories.set(r.category, this.core.resolveCategory(r.category));
+          await categories.get(r.category);
+          const key = `${r.location}:${r.place}`;
+          if (!places.has(key)) places.set(key, this.core.resolvePlace(r.location, r.place));
+          return await places.get(key)!;
+        } catch (e) {
+          rowErrors.push({ row: i + 1, message: (e as Error).message });
+          return null;
+        }
+      }),
+    );
+    if (rowErrors.length) {
+      rowErrors.sort((a, b) => a.row - b.row);
+      throw new BadRequestException({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: `Nothing was saved. Fix ${rowErrors.length === 1 ? 'row' : 'rows'} ${rowErrors.map((e) => e.row).join(', ')}: ${rowErrors[0].message}${rowErrors.length > 1 ? ' …' : ''}`,
+        rowErrors,
+      });
+    }
+
+    const by = actorRef(actor);
+    try {
+      const assets = await this.core.inTransaction(async (session) => {
+        const codes = await this.core.nextIds('AST', rows.length, session);
+        const out: any[] = [];
+        for (let i = 0; i < rows.length; i++) {
+          out.push(await this.insertAsset({ ...rows[i], requestId: ids[i] }, codes[i], wheres[i]!, by, session));
+        }
+        return out;
+      });
+      return { count: assets.length, assets };
+    } catch (e) {
+      if (isDup(e) && ids.length) {
+        const won = await already();
+        if (won.length) return { count: won.length, assets: won };
+      }
+      throw e;
+    }
+  }
+
+  private async insertAsset(
+    dto: CreateGymAssetDto,
+    assetCode: string,
+    where: Awaited<ReturnType<GymAssetCoreService['resolvePlace']>>,
+    by: ReturnType<typeof actorRef>,
+    session: ClientSession,
+  ) {
+    const purchaseDate = toDate(dto.purchaseDate);
+    const warrantyExpiry = this.dates(purchaseDate, dto.warrantyMonths, toDate(dto.warrantyExpiry));
+    const [asset] = await this.core.assetModel.create(
+      [
+        {
+          ...dto,
+          assetCode,
+          name: dto.name.trim(),
+          responsiblePerson: (dto.responsiblePerson || '').trim(),
+          purchaseDate,
+          warrantyExpiry,
+          unit: (dto.unit || 'pcs').trim() || 'pcs',
+          condition: dto.condition || 'new',
+          status: 'active',
+          createdBy: by,
+          updatedBy: by,
+        },
+      ],
+      { session },
+    );
+    await this.core.log(
+      {
+        asset: asset._id,
+        assetCode,
+        event: 'created',
+        message: `Added to the register: ${asset.quantity} ${asset.unit} at ${where.location.name} › ${where.place.name}`,
+        by,
+      },
+      session,
+    );
+    return asset;
   }
 
   async update(id: string, dto: UpdateGymAssetDto, actor: Actor) {
